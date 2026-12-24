@@ -89,6 +89,7 @@ export class AsyncTracePipeline {
       prompt_preview: safePrompt,
       response_preview: safeResponse,
       tool_calls_count: Number(event.tool_calls_count || 0),
+      usage_reconciled: Boolean(event.usage_reconciled),
       created_at: event.created_at || new Date().toISOString(),
     });
     return true;
@@ -109,7 +110,7 @@ export class AsyncTracePipeline {
           t.guardrail_blocked, t.schema_repaired, t.shadow_model, t.shadow_latency_ms, t.ab_variant,
           t.status_code, t.error, t.prompt_preview, t.response_preview, t.tool_calls_count, t.created_at
         );
-        if (t.cost_inr > 0 || t.total_tokens > 0) {
+        if (!t.usage_reconciled && (t.cost_inr > 0 || t.total_tokens > 0)) {
           recordTeamUsage(this.db, t.team_id, t.cost_inr, t.total_tokens);
         }
       }

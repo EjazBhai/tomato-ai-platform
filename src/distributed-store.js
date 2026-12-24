@@ -101,17 +101,25 @@ export class MinimalRedisClient {
 
 /**
  * Constant-time admin API key verification (prevents timing side-channel attacks).
- * When ADMIN_API_KEY env var is unset, auth check is skipped for frictionless local dev.
+ * FAILS CLOSED when ADMIN_API_KEY is missing or empty.
  */
 export function verifyAdminAuth(req, expectedKey = process.env.ADMIN_API_KEY || '') {
-  if (!expectedKey) return true; // Local / eval mode
+  if (!expectedKey || typeof expectedKey !== 'string' || !expectedKey.trim()) {
+    return false; // Fail closed!
+  }
 
   // 1. Check X-Admin-Key header
   const headerKey = String(req.headers['x-admin-key'] || '');
   if (headerKey && safeEqual(headerKey, expectedKey)) return true;
 
-  // 2. Check Authorization: Basic base64(user:key)
+  // 2. Check Authorization: Bearer <admin_key> (only if it matches admin key)
   const auth = String(req.headers['authorization'] || '');
+  if (auth.startsWith('Bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token && safeEqual(token, expectedKey)) return true;
+  }
+
+  // 3. Check Authorization: Basic base64(user:key)
   if (auth.startsWith('Basic ')) {
     const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
     const pass = decoded.includes(':') ? decoded.split(':').slice(1).join(':') : decoded;

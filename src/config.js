@@ -26,12 +26,27 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
   }
 })();
 
+const nodeEnv = (process.env.NODE_ENV || 'development').toLowerCase();
+const isProduction = nodeEnv === 'production';
+
 export const config = {
+  nodeEnv,
+  isProduction,
   port: Number(process.env.PORT || 3000),
   controlPlanePort: Number(process.env.CONTROL_PLANE_PORT || 3001),
   dbPath: process.env.DATABASE_PATH || path.join(ROOT_DIR, 'data', 'tomato.db'),
   ordersDbPath: process.env.ORDERS_DB_PATH || path.join(ROOT_DIR, 'data', 'orders.db'),
-  enableEvalHooks: (process.env.ENABLE_EVAL_HOOKS ?? 'true').toLowerCase() === 'true',
+  // Eval hooks default to false in production unless explicitly enabled
+  enableEvalHooks: (process.env.ENABLE_EVAL_HOOKS ?? (isProduction ? 'false' : 'false')).toLowerCase() === 'true',
+  // Simulated providers allowed only in explicit dev/test mode
+  allowSimulatedProviders:
+    process.env.FORCE_SIMULATED_PROVIDERS === 'true' ||
+    process.env.ALLOW_SIMULATED_PROVIDERS === 'true' ||
+    (!isProduction && process.env.ALLOW_SIMULATED_PROVIDERS !== 'false'),
+  seedDemoData:
+    process.env.SEED_DEMO_DATA === 'true' ||
+    (!isProduction && process.env.SEED_DEMO_DATA !== 'false'),
+  adminApiKey: process.env.ADMIN_API_KEY || '',
 
   cacheEnabled: (process.env.CACHE_ENABLED ?? 'true').toLowerCase() === 'true',
   cacheThreshold: Number(process.env.CACHE_SIMILARITY_THRESHOLD || 0.94),

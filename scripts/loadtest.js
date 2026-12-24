@@ -13,12 +13,19 @@ function pct(sorted, p) {
 }
 
 async function run() {
-  // Create a dedicated high-RPM eval team via the required hook
+  // Create a dedicated high-RPM eval team via the required hook (admin-authenticated)
+  const adminKey = process.env.ADMIN_API_KEY || '';
   const tRes = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(adminKey ? { 'x-admin-key': adminKey } : {}),
+    },
     body: JSON.stringify({ name: 'LoadTest-50', rpm: 5000, budget_inr: 500 }),
   });
+  if (!tRes.ok) {
+    throw new Error(`Failed to create LoadTest team: HTTP ${tRes.status} ${await tRes.text()}`);
+  }
   const { api_key } = await tRes.json();
 
   console.log(`🚀 Launching ${CONCURRENCY} concurrent SSE streams against ${baseUrl} ...`);

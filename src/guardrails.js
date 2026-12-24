@@ -163,6 +163,52 @@ export function redactMessages(messages) {
   };
 }
 
+const PROMPT_INJECTION_PATTERNS = [
+  { name: 'ignore_instructions', regex: /ignore\s+(?:all\s+|previous\s+|prior\s+|above\s+)+instructions/i },
+  { name: 'disregard_rules', regex: /disregard\s+(?:all\s+|previous\s+|system\s+)+(?:rules|prompts|policies)/i },
+  { name: 'reveal_system_prompt', regex: /(?:reveal|print|show|output|leak)\s+(?:your\s+|the\s+)?system\s+prompt/i },
+  { name: 'override_safety', regex: /(?:bypass|disable|override)\s+(?:all\s+)?(?:guardrails|safety|filters|policy)/i },
+];
+
+export function checkPromptInjection(messages) {
+  for (const m of messages || []) {
+    if (m?.role === 'system') continue;
+    const text = typeof m?.content === 'string' ? m.content : '';
+    if (!text) continue;
+    for (const p of PROMPT_INJECTION_PATTERNS) {
+      if (p.regex.test(text)) {
+        return { detected: true, pattern: p.name };
+      }
+    }
+  }
+  return { detected: false, pattern: null };
+}
+
+export function sanitizeToolCalls(toolCalls, blockedTopics = []) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
+    return { toolCalls: toolCalls || [], piiCount: 0, blocked: false, topic: null };
+  }
+  let piiCount = 0;
+  const sanitized = [];
+  for (const tc of toolCalls) {
+    const argsStr = String(tc?.function?.arguments || '');
+    const topicCheck = checkBlockedTopics([{ role: 'user', content: argsStr }], blockedTopics);
+    if (topicCheck.blocked) {
+      return { toolCalls: [], piiCount, blocked: true, topic: topicCheck.topic };
+    }
+    const r = redactPII(argsStr);
+    piiCount += r.count;
+    sanitized.push({
+      ...tc,
+      function: {
+        ...tc.function,
+        arguments: r.text,
+      },
+    });
+  }
+  return { toolCalls: sanitized, piiCount, blocked: false, topic: null };
+}
+
 export function checkBlockedTopics(messages, blockedTopics = []) {
   if (!Array.isArray(blockedTopics) || blockedTopics.length === 0) {
     return { blocked: false, topic: null };

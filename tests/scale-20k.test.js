@@ -1,4 +1,6 @@
 process.env.FORCE_SIMULATED_PROVIDERS = 'true';
+const ADMIN_KEY = 'test-admin-key-scale-20k';
+process.env.ADMIN_API_KEY = ADMIN_KEY;
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,7 +28,7 @@ after(async () => {
 
 // ─── NEW PRODUCTION FEATURE TESTS (3 tests) ──────────────────────────────────
 test('Prod: GET /metrics returns Prometheus exposition format', async () => {
-  const r = await fetch(`${baseUrl}/metrics`);
+  const r = await fetch(`${baseUrl}/metrics`, { headers: { 'x-admin-key': ADMIN_KEY } });
   assert.equal(r.status, 200);
   assert.match(r.headers.get('content-type') || '', /text\/plain/);
   const text = await r.text();
@@ -37,7 +39,7 @@ test('Prod: GET /metrics returns Prometheus exposition format', async () => {
 });
 
 test('Prod: GET /api/insights computes real routing & cache savings', async () => {
-  const r = await fetch(`${baseUrl}/api/insights`);
+  const r = await fetch(`${baseUrl}/api/insights`, { headers: { 'x-admin-key': ADMIN_KEY } });
   assert.equal(r.status, 200);
   const d = await r.json();
   assert.ok(typeof d.actual_spend_inr === 'number');

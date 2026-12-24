@@ -142,12 +142,19 @@ export class SemanticCache {
       .trim();
   }
 
-  buildScopeKey(modelRequested, responseFormat) {
-    const schemaSig = responseFormat?.json_schema ? 'schema:' + (responseFormat.json_schema.name || 'anon') : 'plain';
-    return `${modelRequested || 'auto'}|${schemaSig}`;
+  buildScopeKey(modelRequested, responseFormat, opts = {}) {
+    const fmtHash = responseFormat
+      ? crypto.createHash('sha256').update(JSON.stringify(responseFormat)).digest('hex').slice(0, 12)
+      : 'plain';
+    const temp = opts.temperature !== undefined ? Number(opts.temperature).toFixed(2) : 'def';
+    const maxTok = opts.maxTokens !== undefined ? String(opts.maxTokens) : 'def';
+    const topP = opts.topP !== undefined ? Number(opts.topP).toFixed(2) : 'def';
+    const policy = opts.policy || 'def';
+    const promptTag = opts.promptKey || 'none';
+    return `${modelRequested || 'auto'}|${policy}|${fmtHash}|t=${temp}|m=${maxTok}|p=${topP}|pr=${promptTag}`;
   }
 
-  lookup({ teamId, messages, modelRequested, responseFormat, threshold, ttlMs }) {
+  lookup({ teamId, messages, modelRequested, responseFormat, threshold, ttlMs, scopeOpts }) {
     this.stats.lookups += 1;
     const entries = this.store.get(teamId);
     if (!entries || entries.length === 0) {
@@ -158,7 +165,7 @@ export class SemanticCache {
     const now = Date.now();
     const effectiveThreshold = Number.isFinite(Number(threshold)) ? Number(threshold) : config.cacheThreshold;
     const promptText = this.buildPromptText(messages);
-    const scopeKey = this.buildScopeKey(modelRequested, responseFormat);
+    const scopeKey = this.buildScopeKey(modelRequested, responseFormat, scopeOpts);
     const entities = extractCriticalEntities(promptText);
     const queryVec = computeEmbedding(promptText);
 
@@ -205,9 +212,11 @@ export class SemanticCache {
     return null;
   }
 
-  set({ teamId, messages, modelRequested, responseFormat, response, modelServed, provider, ttlMs }) {
+  set({ teamId, messages, modelRequested, responseFormat, response, modelServed, provider, ttlMs, scopeOpts }) {
+    if (!response || typeof response !== 'object') return;
+    if (Array.isArray(response.choices?.[0]?.message?.tool_calls) && response.choices[0].message.tool_calls.length > 0) return;
     const promptText = this.buildPromptText(messages);
-    const scopeKey = this.buildScopeKey(modelRequested, responseFormat);
+    const scopeKey = this.buildScopeKey(modelRequested, responseFormat, scopeOpts);
     const entities = extractCriticalEntities(promptText);
     const embedding = computeEmbedding(promptText);
     const now = Date.now();

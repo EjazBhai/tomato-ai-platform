@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: tomato
       POSTGRES_USER: tomato
-      POSTGRES_PASSWORD: tomato_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_only_pg_pass}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -19,7 +19,7 @@ services:
     image: redis:7-alpine
     command: redis-server --appendonly yes
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -32,14 +32,19 @@ services:
       dockerfile: Dockerfile
     command: ["node", "src/gateway-service.js"]
     environment:
+      NODE_ENV: production
       PORT: 3000
       CONTROL_PLANE_URL: http://control-plane:3001
       REDIS_URL: redis://redis:6379
-      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
-      ENABLE_EVAL_HOOKS: "true"
+      DATABASE_URL: postgres://tomato:${POSTGRES_PASSWORD:-dev_only_pg_pass}@postgres:5432/tomato
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      ALLOW_SIMULATED_PROVIDERS: ${ALLOW_SIMULATED_PROVIDERS:-false}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
     ports:
       - "3000:3000"
     depends_on:
@@ -54,10 +59,14 @@ services:
       dockerfile: Dockerfile
     command: ["node", "src/control-plane-service.js"]
     environment:
+      NODE_ENV: production
       CONTROL_PLANE_PORT: 3001
       REDIS_URL: redis://redis:6379
-      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
-      ENABLE_EVAL_HOOKS: "true"
+      DATABASE_URL: postgres://tomato:${POSTGRES_PASSWORD:-dev_only_pg_pass}@postgres:5432/tomato
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      ALLOW_SIMULATED_PROVIDERS: ${ALLOW_SIMULATED_PROVIDERS:-false}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
     ports:
       - "3001:3001"
     depends_on:
@@ -72,8 +81,9 @@ services:
       dockerfile: Dockerfile
     command: ["node", "src/trace-worker-service.js"]
     environment:
+      NODE_ENV: production
       REDIS_URL: redis://redis:6379
-      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
+      DATABASE_URL: postgres://tomato:${POSTGRES_PASSWORD:-dev_only_pg_pass}@postgres:5432/tomato
     healthcheck:
       disable: true
     depends_on:

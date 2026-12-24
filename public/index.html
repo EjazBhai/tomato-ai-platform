@@ -263,8 +263,12 @@
       <div class="logo">🍅</div>
       <div>
         <h1>Tomato AI Platform</h1>
-        <span><span class="live-dot"></span> Live Data Plane · Control Plane · Observability (Zero Mock Metrics)</span>
+        <span><span class="live-dot"></span> Live Data Plane · Control Plane · Observability</span>
       </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <input id="admin-key-input" type="password" placeholder="Admin Key (X-Admin-Key)" style="width:190px;padding:6px 10px;font-size:12px;" />
+      <button class="btn btn-ghost" style="padding:6px 10px;font-size:12px;" onclick="saveAdminKey()">Unlock</button>
     </div>
     <nav id="tabs">
       <button class="active" data-tab="overview">Overview</button>
@@ -406,7 +410,7 @@
         <div class="card-accent" style="background:linear-gradient(90deg,#ff4d6d,#a78bfa,#22d3ee)"></div>
         <h2>Gateway Playground &amp; Chaos Tester</h2>
         <div class="form-row">
-          <input id="pg-key" value="tm_demo_support_key_001" placeholder="Bearer API Key" />
+          <input id="pg-key" value="" placeholder="Team Bearer API Key (tm_...)" />
           <select id="pg-model">
             <option value="auto">auto (route by team policy)</option>
             <option value="gpt-4o-mini">gpt-4o-mini</option>
@@ -434,6 +438,39 @@
   </main>
 
   <script>
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function getAdminKey() {
+      return sessionStorage.getItem('tomato_admin_key') || '';
+    }
+    function saveAdminKey() {
+      const val = document.getElementById('admin-key-input').value.trim();
+      sessionStorage.setItem('tomato_admin_key', val);
+      refreshAll();
+    }
+    document.getElementById('admin-key-input').value = getAdminKey();
+
+    async function apiFetch(url, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      const ak = getAdminKey();
+      if (ak) headers['x-admin-key'] = ak;
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401) {
+        const banner = document.getElementById('alerts-body');
+        if (banner) {
+          banner.innerHTML = '<div style="color:#ff8599;font-size:12.5px;">🔒 Admin authentication required. Enter your <strong>ADMIN_API_KEY</strong> in the top bar and click <strong>Unlock</strong>.</div>';
+        }
+      }
+      return res;
+    }
+
     // Subtle 3D tilt interaction for overview cards
     function attachTilt() {
       document.querySelectorAll('.card.tilt').forEach(card => {
@@ -489,7 +526,8 @@
     }
 
     async function loadOverview() {
-      const res = await fetch('/api/metrics');
+      const res = await apiFetch('/api/metrics');
+      if (!res.ok) return;
       const d = await res.json();
       const s = d.summary;
 
@@ -518,7 +556,7 @@
       document.getElementById('spend-bars').innerHTML = d.spend_by_team.map((t, i) => `
         <div class="bar-row">
           <div class="bar-head">
-            <span><strong>${t.team_name}</strong> <span class="subtle">(${t.requests} reqs)</span></span>
+            <span><strong>${escapeHtml(t.team_name)}</strong> <span class="subtle">(${Number(t.requests)} reqs)</span></span>
             <span class="mono" style="color:#ffd166">₹${Number(t.spend_inr).toFixed(4)}</span>
           </div>
           <div class="bar-track">
@@ -558,21 +596,21 @@
             const b = d.circuit_breakers[k];
             const cls = b.state === 'CLOSED' ? 'b-green' : b.state === 'HALF_OPEN' ? 'b-amber' : 'b-red';
             return `<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(148,163,214,0.12);">
-              <strong class="mono">${k}</strong>
-              <span><span class="badge ${cls}">${b.state}</span> <span class="subtle" style="margin-left:8px">${b.successes} ok / ${b.totalFailures} fail</span></span>
+              <strong class="mono">${escapeHtml(k)}</strong>
+              <span><span class="badge ${cls}">${escapeHtml(b.state)}</span> <span class="subtle" style="margin-left:8px">${Number(b.successes)} ok / ${Number(b.totalFailures)} fail</span></span>
             </div>`;
           }).join('')
         : '<div class="subtle">All providers healthy — zero failures recorded in this session.</div>';
 
       // Cache & Queue pills
       document.getElementById('infra-stats').innerHTML = [
-        `τ threshold: <strong>${d.cache.defaultThreshold}</strong>`,
-        `Lookups: <strong>${d.cache.lookups}</strong>`,
-        `Hits: <strong style="color:#34d399">${d.cache.hits}</strong>`,
-        `Entity rejects: <strong style="color:#fbbf24">${d.cache.entityRejects}</strong>`,
-        `Queue depth: <strong>${d.trace_pipeline.queueDepth}</strong>`,
-        `Written: <strong style="color:#67e8f9">${d.trace_pipeline.written}</strong>`,
-        `Dropped: <strong style="color:${d.trace_pipeline.dropped > 0 ? '#ff8599' : '#34d399'}">${d.trace_pipeline.dropped}</strong>`,
+        `τ threshold: <strong>${Number(d.cache.defaultThreshold)}</strong>`,
+        `Lookups: <strong>${Number(d.cache.lookups)}</strong>`,
+        `Hits: <strong style="color:#34d399">${Number(d.cache.hits)}</strong>`,
+        `Entity rejects: <strong style="color:#fbbf24">${Number(d.cache.entityRejects)}</strong>`,
+        `Queue depth: <strong>${Number(d.trace_pipeline.queueDepth)}</strong>`,
+        `Written: <strong style="color:#67e8f9">${Number(d.trace_pipeline.written)}</strong>`,
+        `Dropped: <strong style="color:${d.trace_pipeline.dropped > 0 ? '#ff8599' : '#34d399'}">${Number(d.trace_pipeline.dropped)}</strong>`,
       ].map(html => `<div class="stat-pill">${html}</div>`).join('');
 
       attachTilt();
@@ -580,33 +618,35 @@
     }
 
     async function loadInsights() {
-      const res = await fetch('/api/insights');
+      const res = await apiFetch('/api/insights');
+      if (!res.ok) return;
       const d = await res.json();
       document.getElementById('savings-badge').textContent = `${d.total_savings_pct}% saved vs all-premium`;
       document.getElementById('insights-body').innerHTML = [
-        `Actual Spend: <strong class="mono" style="color:#ffd166">₹${d.actual_spend_inr.toFixed(4)}</strong>`,
-        `If All Claude 3.5 Sonnet: <strong class="mono">₹${d.baseline_all_premium_inr.toFixed(4)}</strong>`,
-        `Saved by Policy Routing: <strong class="mono" style="color:#34d399">₹${d.routing_savings_inr.toFixed(4)}</strong>`,
-        `Saved by Semantic Cache: <strong class="mono" style="color:#67e8f9">₹${d.cache_savings_inr.toFixed(4)}</strong>`,
-        `Prometheus: <a href="/metrics" target="_blank" style="color:#c4b5fd;text-decoration:none" class="mono">/metrics ↗</a>`,
+        `Actual Spend: <strong class="mono" style="color:#ffd166">₹${Number(d.actual_spend_inr).toFixed(4)}</strong>`,
+        `If All Claude 3.5 Sonnet: <strong class="mono">₹${Number(d.baseline_all_premium_inr).toFixed(4)}</strong>`,
+        `Saved by Policy Routing: <strong class="mono" style="color:#34d399">₹${Number(d.routing_savings_inr).toFixed(4)}</strong>`,
+        `Saved by Semantic Cache: <strong class="mono" style="color:#67e8f9">₹${Number(d.cache_savings_inr).toFixed(4)}</strong>`,
+        `Prometheus: <span class="mono" style="color:#c4b5fd">/metrics</span>`,
       ].map(h => `<div class="stat-pill">${h}</div>`).join('');
 
       document.getElementById('alerts-body').innerHTML = d.alerts.length
-        ? d.alerts.map(a => `<div style="margin-top:6px;font-size:12.5px;"><span class="badge ${a.severity === 'critical' ? 'b-red' : 'b-amber'}">${a.severity.toUpperCase()}</span> ${a.message}</div>`).join('')
+        ? d.alerts.map(a => `<div style="margin-top:6px;font-size:12.5px;"><span class="badge ${a.severity === 'critical' ? 'b-red' : 'b-amber'}">${escapeHtml(a.severity.toUpperCase())}</span> ${escapeHtml(a.message)}</div>`).join('')
         : '<div class="subtle">✅ Zero active budget or circuit-breaker anomalies detected.</div>';
     }
 
     async function loadTeams() {
-      const res = await fetch('/api/teams');
+      const res = await apiFetch('/api/teams');
+      if (!res.ok) return;
       const d = await res.json();
       document.getElementById('teams-tbody').innerHTML = d.teams.map(t => `
         <tr>
-          <td><strong>${t.name}</strong><br/><span class="mono subtle">${t.id}</span></td>
-          <td><span class="badge b-cyan">${t.policy}</span></td>
-          <td class="mono">${t.rpm}</td>
+          <td><strong>${escapeHtml(t.name)}</strong><br/><span class="mono subtle">${escapeHtml(t.id)}</span></td>
+          <td><span class="badge b-cyan">${escapeHtml(t.policy)}</span></td>
+          <td class="mono">${Number(t.rpm)}</td>
           <td class="mono" style="color:#ffd166">₹${Number(t.spend_inr).toFixed(4)} / ₹${Number(t.budget_inr).toFixed(2)}</td>
-          <td class="subtle">${(t.blocked_topics || []).join(', ') || '—'}</td>
-          <td class="mono">${t.keys?.[0]?.key_prefix || '—'}</td>
+          <td class="subtle">${escapeHtml((t.blocked_topics || []).join(', ') || '—')}</td>
+          <td class="mono">${escapeHtml(t.keys?.[0]?.key_prefix || '—')}</td>
         </tr>
       `).join('');
     }
@@ -619,38 +659,46 @@
         budget_inr: Number(document.getElementById('t-budget').value || 1000),
         blocked_topics: document.getElementById('t-blocked').value.split(',').map(s => s.trim()).filter(Boolean),
       };
-      const res = await fetch('/api/teams', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(payload) });
+      const res = await apiFetch('/api/teams', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(payload) });
       const d = await res.json();
-      document.getElementById('new-key-out').innerHTML = `Created! Virtual API Key: <span class="mono" style="color:#34d399">${d.api_key}</span>`;
-      loadTeams();
+      const outEl = document.getElementById('new-key-out');
+      outEl.textContent = res.ok ? `Created! Virtual API Key (shown once): ${d.api_key}` : `Error: ${d.error?.message || d.error}`;
+      if (res.ok) loadTeams();
     }
 
     async function loadPrompts() {
-      const [pRes, rRes] = await Promise.all([fetch('/api/prompts'), fetch('/api/evals/runs')]);
+      const [pRes, rRes] = await Promise.all([apiFetch('/api/prompts'), apiFetch('/api/evals/runs')]);
+      if (!pRes.ok) return;
       const pData = await pRes.json();
       document.getElementById('prompts-list').innerHTML = pData.prompts.map(p => `
         <div style="border:1px solid var(--border);border-radius:12px;padding:13px;margin-bottom:10px;background:rgba(12,16,29,0.75)">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span><strong>${p.name}</strong> <span class="badge b-violet">v${p.version}</span> ${p.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</span>
-            ${!p.is_promoted ? `<button class="btn btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="promotePrompt('${p.id}')">Promote</button>` : ''}
+            <span><strong>${escapeHtml(p.name)}</strong> <span class="badge b-violet">v${Number(p.version)}</span> ${p.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</span>
+            ${!p.is_promoted ? `<button class="btn btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="promotePrompt('${escapeHtml(p.id)}')">Promote</button>` : ''}
           </div>
-          <div class="subtle" style="margin-top:7px;">${p.template}</div>
+          <div class="subtle" style="margin-top:7px;">${escapeHtml(p.template)}</div>
         </div>
       `).join('');
 
-      const rData = await rRes.json();
-      if (rData.runs.length > 0) renderEvalMatrix(rData.runs[0].summary.matrix);
+      if (rRes.ok) {
+        const rData = await rRes.json();
+        if (rData.runs.length > 0) renderEvalMatrix(rData.runs[0].summary.matrix);
+      }
     }
 
     async function promotePrompt(id) {
-      await fetch(`/api/prompts/${id}/promote`, { method: 'POST' });
+      await apiFetch(`/api/prompts/${encodeURIComponent(id)}/promote`, { method: 'POST' });
       loadPrompts();
     }
 
     async function runEval() {
       document.getElementById('eval-out').innerHTML = '<div class="subtle">Running comparison eval across models...</div>';
-      const res = await fetch('/api/evals/run', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({}) });
+      const res = await apiFetch('/api/evals/run', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({}) });
       const d = await res.json();
+      if (!res.ok) {
+        document.getElementById('eval-out').textContent = d.error?.message || d.error || 'Eval failed';
+        return;
+      }
       renderEvalMatrix(d.matrix);
     }
 
@@ -660,11 +708,11 @@
           <thead><tr><th>Version</th><th>Model</th><th>Accuracy</th><th>Latency</th><th>Cost (₹)</th></tr></thead>
           <tbody>
             ${matrix.map(m => `<tr>
-              <td>v${m.prompt_version} ${m.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</td>
-              <td class="mono">${m.model}</td>
-              <td><span class="badge ${m.accuracy_pct >= 80 ? 'b-green' : 'b-amber'}">${m.accuracy_pct}%</span></td>
-              <td class="mono">${m.avg_latency_ms} ms</td>
-              <td class="mono" style="color:#ffd166">₹${m.total_cost_inr}</td>
+              <td>v${Number(m.prompt_version)} ${m.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</td>
+              <td class="mono">${escapeHtml(m.model)} <span class="subtle">(${escapeHtml(m.mode || 'sim')})</span></td>
+              <td><span class="badge ${m.accuracy_pct >= 80 ? 'b-green' : 'b-amber'}">${Number(m.accuracy_pct)}%</span></td>
+              <td class="mono">${Number(m.avg_latency_ms)} ms</td>
+              <td class="mono" style="color:#ffd166">₹${Number(m.total_cost_inr)}</td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -672,31 +720,32 @@
     }
 
     async function loadTraces() {
-      const res = await fetch('/api/traces?limit=40');
+      const res = await apiFetch('/api/traces?limit=40');
+      if (!res.ok) return;
       const d = await res.json();
       document.getElementById('traces-tbody').innerHTML = d.traces.map(t => {
         const flags = [];
         if (t.cache_hit) flags.push('<span class="badge b-green">CACHE</span>');
-        if (t.fallback_used) flags.push(`<span class="badge b-amber">FB:${t.fallback_from || '?'}</span>`);
-        if (t.pii_redacted_count > 0) flags.push(`<span class="badge b-cyan">PII:${t.pii_redacted_count}</span>`);
+        if (t.fallback_used) flags.push(`<span class="badge b-amber">FB:${escapeHtml(t.fallback_from || '?')}</span>`);
+        if (t.pii_redacted_count > 0) flags.push(`<span class="badge b-cyan">PII:${Number(t.pii_redacted_count)}</span>`);
         if (t.guardrail_blocked) flags.push('<span class="badge b-red">BLOCKED</span>');
         if (t.schema_repaired) flags.push('<span class="badge b-violet">REPAIRED</span>');
         return `<tr>
-          <td class="mono">${t.request_id}</td>
-          <td>${t.team_name || t.team_id}</td>
-          <td class="mono">${t.provider || '—'} / ${t.model_served || '—'}</td>
-          <td><span class="badge b-violet">${t.route_policy || '—'}</span></td>
-          <td class="mono">${t.total_tokens}</td>
+          <td class="mono">${escapeHtml(t.request_id)}</td>
+          <td>${escapeHtml(t.team_name || t.team_id)}</td>
+          <td class="mono">${escapeHtml(t.provider || '—')} / ${escapeHtml(t.model_served || '—')}</td>
+          <td><span class="badge b-violet">${escapeHtml(t.route_policy || '—')}</span></td>
+          <td class="mono">${Number(t.total_tokens)}</td>
           <td class="mono" style="color:#ffd166">₹${Number(t.cost_inr).toFixed(5)}</td>
           <td class="mono">${Number(t.latency_ms).toFixed(1)} ms</td>
           <td>${flags.join(' ') || '—'}</td>
-          <td><span class="badge ${t.status_code < 400 ? 'b-green' : 'b-red'}">${t.status_code}</span></td>
+          <td><span class="badge ${t.status_code < 400 ? 'b-green' : 'b-red'}">${Number(t.status_code)}</span></td>
         </tr>`;
       }).join('');
     }
 
     async function resetBreakers() {
-      await fetch('/api/circuit-breakers/reset', { method: 'POST' });
+      await apiFetch('/api/circuit-breakers/reset', { method: 'POST' });
       loadOverview();
     }
 

@@ -36,8 +36,10 @@ function initSchema(db) {
       rpm INTEGER NOT NULL DEFAULT 120,
       budget_inr REAL NOT NULL DEFAULT 1000.0,
       spend_inr REAL NOT NULL DEFAULT 0.0,
+      reserved_inr REAL NOT NULL DEFAULT 0.0,
       token_budget INTEGER NOT NULL DEFAULT 5000000,
       tokens_used INTEGER NOT NULL DEFAULT 0,
+      reserved_tokens INTEGER NOT NULL DEFAULT 0,
       blocked_topics TEXT NOT NULL DEFAULT '[]',
       shadow_model TEXT,
       ab_config TEXT,
@@ -49,7 +51,6 @@ function initSchema(db) {
     CREATE TABLE IF NOT EXISTS api_keys (
       key_hash TEXT PRIMARY KEY,
       key_prefix TEXT NOT NULL,
-      raw_key TEXT,
       team_id TEXT NOT NULL,
       label TEXT NOT NULL DEFAULT 'default',
       rpm_override INTEGER,
@@ -139,7 +140,48 @@ function initSchema(db) {
     );
   `);
 
+  migrateSchema(db);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_prompts_one_promoted ON prompts(name) WHERE is_promoted = 1;`);
   seedDefaults(db);
+}
+
+function migrateSchema(db) {
+  // 1. Safe migration: remove plaintext raw_key column from existing api_keys tables
+  const keyCols = db.prepare('PRAGMA table_info(api_keys)').all().map((c) => c.name);
+  if (keyCols.includes('raw_key')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`
+        CREATE TABLE api_keys_migrated (
+          key_hash TEXT PRIMARY KEY,
+          key_prefix TEXT NOT NULL,
+          team_id TEXT NOT NULL,
+          label TEXT NOT NULL DEFAULT 'default',
+          rpm_override INTEGER,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+        );
+        INSERT INTO api_keys_migrated (key_hash, key_prefix, team_id, label, rpm_override, active, created_at)
+        SELECT key_hash, key_prefix, team_id, label, rpm_override, active, created_at FROM api_keys;
+        DROP TABLE api_keys;
+        ALTER TABLE api_keys_migrated RENAME TO api_keys;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+  }
+
+  // 2. Safe migration: add reserved_inr and reserved_tokens columns to teams if missing
+  const teamCols = db.prepare('PRAGMA table_info(teams)').all().map((c) => c.name);
+  if (!teamCols.includes('reserved_inr')) {
+    db.exec('ALTER TABLE teams ADD COLUMN reserved_inr REAL NOT NULL DEFAULT 0.0;');
+  }
+  if (!teamCols.includes('reserved_tokens')) {
+    db.exec('ALTER TABLE teams ADD COLUMN reserved_tokens INTEGER NOT NULL DEFAULT 0;');
+  }
 }
 
 export function hashApiKey(rawKey) {
@@ -173,9 +215,9 @@ export function createTeamWithKey(db, opts = {}) {
   `).run(id, name, policy, rpm, budgetInr, tokenBudget, JSON.stringify(blockedTopics), shadowModel, abConfig, cacheThreshold, cacheTtl, now);
 
   db.prepare(`
-    INSERT INTO api_keys (key_hash, key_prefix, raw_key, team_id, label, rpm_override, active, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-  `).run(keyHash, keyPrefix, rawKey, id, opts.key_label || 'primary', opts.rpm_override ?? null, now);
+    INSERT INTO api_keys (key_hash, key_prefix, team_id, label, rpm_override, active, created_at)
+    VALUES (?, ?, ?, ?, ?, 1, ?)
+  `).run(keyHash, keyPrefix, id, opts.key_label || 'primary', opts.rpm_override ?? null, now);
 
   return {
     team: getTeamById(db, id),
@@ -229,6 +271,100 @@ export function recordTeamUsage(db, teamId, costInr, totalTokens) {
   `).run(costInr, totalTokens, teamId);
 }
 
+/**
+ * Atomic budget reservation — prevents concurrent requests from overspending team INR or token budgets.
+ */
+export function reserveTeamBudget(db, teamId, reserveInr, reserveTokens) {
+  const rInr = Math.max(0, Number(reserveInr || 0));
+  const rTok = Math.max(0, Math.ceil(Number(reserveTokens || 0)));
+
+  const info = db.prepare(`
+    UPDATE teams
+    SET reserved_inr = reserved_inr + ?,
+        reserved_tokens = reserved_tokens + ?
+    WHERE id = ?
+      AND (spend_inr + reserved_inr + ?) <= budget_inr
+      AND (tokens_used + reserved_tokens + ?) <= token_budget
+      AND spend_inr < budget_inr
+      AND tokens_used < token_budget
+  `).run(rInr, rTok, teamId, rInr, rTok);
+
+  if (info.changes === 1) {
+    return { reserved: true, reservedInr: rInr, reservedTokens: rTok };
+  }
+
+  const team = getTeamById(db, teamId);
+  if (!team) {
+    return { reserved: false, code: 'team_not_found', reason: 'Team not found' };
+  }
+  if ((team.spend_inr + team.reserved_inr + rInr) > team.budget_inr || team.spend_inr >= team.budget_inr) {
+    return {
+      reserved: false,
+      code: 'budget_exceeded',
+      reason: `Team INR budget exceeded (spend ₹${team.spend_inr.toFixed(4)} + reserved ₹${team.reserved_inr.toFixed(4)} >= budget ₹${team.budget_inr.toFixed(2)})`,
+    };
+  }
+  return {
+    reserved: false,
+    code: 'token_budget_exceeded',
+    reason: `Team token budget exceeded (${team.tokens_used} + reserved ${team.reserved_tokens} >= ${team.token_budget})`,
+  };
+}
+
+export function reconcileTeamBudget(db, teamId, actualInr, actualTokens, reservedInr, reservedTokens) {
+  db.prepare(`
+    UPDATE teams
+    SET spend_inr = spend_inr + ?,
+        tokens_used = tokens_used + ?,
+        reserved_inr = MAX(0, reserved_inr - ?),
+        reserved_tokens = MAX(0, reserved_tokens - ?)
+    WHERE id = ?
+  `).run(
+    Math.max(0, Number(actualInr || 0)),
+    Math.max(0, Math.ceil(Number(actualTokens || 0))),
+    Math.max(0, Number(reservedInr || 0)),
+    Math.max(0, Math.ceil(Number(reservedTokens || 0))),
+    teamId
+  );
+}
+
+export function releaseTeamBudget(db, teamId, reservedInr, reservedTokens) {
+  db.prepare(`
+    UPDATE teams
+    SET reserved_inr = MAX(0, reserved_inr - ?),
+        reserved_tokens = MAX(0, reserved_tokens - ?)
+    WHERE id = ?
+  `).run(
+    Math.max(0, Number(reservedInr || 0)),
+    Math.max(0, Math.ceil(Number(reservedTokens || 0))),
+    teamId
+  );
+}
+
+export function promotePromptVersion(db, promptId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const p = db.prepare('SELECT * FROM prompts WHERE id = ?').get(promptId);
+    if (!p) {
+      db.exec('ROLLBACK');
+      return null;
+    }
+    db.prepare('UPDATE prompts SET is_promoted = 0 WHERE name = ?').run(p.name);
+    db.prepare('UPDATE prompts SET is_promoted = 1 WHERE id = ?').run(promptId);
+    db.exec('COMMIT');
+    return { id: p.id, name: p.name, version: p.version };
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+export function getPromotedPrompt(db, name) {
+  const row = db.prepare('SELECT * FROM prompts WHERE name = ? AND is_promoted = 1').get(name);
+  if (!row) return null;
+  return { ...row, variables: safeJsonParse(row.variables, []), is_promoted: true };
+}
+
 export function safeJsonParse(str, fallback) {
   if (!str) return fallback;
   try {
@@ -239,6 +375,7 @@ export function safeJsonParse(str, fallback) {
 }
 
 function seedDefaults(db) {
+  if (!config.seedDemoData) return;
   const count = db.prepare('SELECT COUNT(*) AS c FROM teams').get().c;
   if (count > 0) return;
 

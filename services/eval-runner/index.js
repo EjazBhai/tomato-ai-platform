@@ -7,9 +7,13 @@
 const baseUrl = process.argv[2] || process.env.GATEWAY_URL || 'http://localhost:3000';
 
 async function main() {
+  const adminKey = process.env.ADMIN_API_KEY || '';
   const res = await fetch(`${baseUrl}/api/evals/run`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(adminKey ? { 'x-admin-key': adminKey } : {}),
+    },
     body: JSON.stringify({
       prompt_name: 'refund_triage',
       dataset_id: 'ds_refund_gold',

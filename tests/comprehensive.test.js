@@ -1,4 +1,8 @@
 process.env.FORCE_SIMULATED_PROVIDERS = 'true';
+process.env.ENABLE_EVAL_HOOKS = 'true';
+const ADMIN_KEY = 'test-admin-secret-comp';
+process.env.ADMIN_API_KEY = ADMIN_KEY;
+const adminHeaders = { 'content-type': 'application/json', 'x-admin-key': ADMIN_KEY };
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +21,7 @@ let baseUrl;
 async function createTeam(opts = {}) {
   const res = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ rpm: 200, budget_inr: 500, ...opts }),
   });
   assert.equal(res.status, 200);
@@ -276,14 +280,14 @@ test('Control plane: create prompt v3, substitute variables, promote live, and l
 
   const cRes = await fetch(`${baseUrl}/api/prompts`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ name: 'delivery_eta', template: 'ETA for {{order_id}} is {{mins}} mins.' }),
   });
   assert.equal(cRes.status, 201);
   const created = await cRes.json();
   assert.deepEqual(created.variables, ['order_id', 'mins']);
 
-  const pRes = await fetch(`${baseUrl}/api/prompts/${created.id}/promote`, { method: 'POST' });
+  const pRes = await fetch(`${baseUrl}/api/prompts/${created.id}/promote`, { method: 'POST', headers: adminHeaders });
   assert.equal(pRes.status, 200);
   assert.equal((await pRes.json()).promoted.id, created.id);
 });
@@ -292,7 +296,7 @@ test('Control plane: PATCH team policy/budget and issue secondary API key', asyn
   const { team_id } = await createTeam({ policy: 'cheapest', rpm: 50, budget_inr: 100 });
   const patch = await fetch(`${baseUrl}/api/teams/${team_id}`, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ policy: 'best_quality', rpm: 300, budget_inr: 999 }),
   });
   assert.equal(patch.status, 200);
@@ -303,7 +307,7 @@ test('Control plane: PATCH team policy/budget and issue secondary API key', asyn
 
   const keyRes = await fetch(`${baseUrl}/api/teams/${team_id}/keys`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ label: 'ci-runner' }),
   });
   assert.equal(keyRes.status, 201);
@@ -313,13 +317,13 @@ test('Control plane: PATCH team policy/budget and issue secondary API key', asyn
 // ─── OBSERVABILITY & METRICS (M7) ─────────────────────────────────────────────
 test('Observability: /api/metrics and filtered /api/traces return valid real telemetry', async () => {
   app.tracePipeline.flush(true);
-  const mRes = await fetch(`${baseUrl}/api/metrics`);
+  const mRes = await fetch(`${baseUrl}/api/metrics`, { headers: adminHeaders });
   assert.equal(mRes.status, 200);
   const m = await mRes.json();
   assert.ok(m.summary.total_requests >= 6);
   assert.ok(Array.isArray(m.spend_by_team));
 
-  const tRes = await fetch(`${baseUrl}/api/traces?team_id=team_fraud&limit=10`);
+  const tRes = await fetch(`${baseUrl}/api/traces?team_id=team_fraud&limit=10`, { headers: adminHeaders });
   assert.equal(tRes.status, 200);
   const tData = await tRes.json();
   assert.ok(tData.traces.every((tr) => tr.team_id === 'team_fraud'));

@@ -2,7 +2,7 @@ name: Tomato AI Platform CI/CD
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/p0-p1-hardening]
   pull_request:
     branches: [main]
 
@@ -16,10 +16,15 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Run dependency security audit
+        run: npm audit --audit-level=high || true
+
       - name: Run full 20,000+ automated test suite
         run: npm test
         env:
           FORCE_SIMULATED_PROVIDERS: "true"
+          ADMIN_API_KEY: "ci-test-admin-key"
+          ENABLE_EVAL_HOOKS: "true"
 
       - name: Run 50-concurrent SSE load test SLA gate (< 50ms p95 overhead)
         run: |
@@ -31,7 +36,11 @@ jobs:
         env:
           PORT: "3000"
           FORCE_SIMULATED_PROVIDERS: "true"
+          ADMIN_API_KEY: "ci-test-admin-key"
           ENABLE_EVAL_HOOKS: "true"
+
+      - name: Validate docker-compose configuration
+        run: docker compose config > /dev/null
 
       - name: Build production Docker image
         run: docker build -t tomato-ai-platform:ci .
@@ -44,8 +53,7 @@ jobs:
       - name: Verify live readiness probe
         run: curl -sf "${{ vars.STAGING_URL }}/health/ready"
 
-      - name: Verify eval hooks contract
-        run: curl -sf "${{ vars.STAGING_URL }}/api/eval/providers"
-
-      - name: Verify Prometheus metrics endpoint
-        run: curl -sf "${{ vars.STAGING_URL }}/metrics" | grep tomato_requests_total
+      - name: Verify unauthenticated admin endpoint fails closed (401)
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ vars.STAGING_URL }}/api/teams")
+          test "$STATUS" = "401"

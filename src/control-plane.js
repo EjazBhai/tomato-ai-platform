@@ -1,8 +1,39 @@
 import crypto from 'node:crypto';
-import { config, PROVIDER_CATALOG } from './config.js';
-import { createTeamWithKey, listTeams, getTeamById, generateApiKey, hashApiKey, safeJsonParse } from './db.js';
-import { callProvider } from './providers.js';
+import { config, PROVIDER_CATALOG, KNOWN_MODELS } from './config.js';
+import {
+  createTeamWithKey,
+  listTeams,
+  getTeamById,
+  generateApiKey,
+  hashApiKey,
+  lookupKey,
+  promotePromptVersion,
+  safeJsonParse,
+} from './db.js';
+import { callProvider, hasRealProviderKey } from './providers.js';
 import { calculateCostInr } from './router.js';
+
+const VALID_POLICIES = new Set(['cheapest', 'fastest', 'best_quality', 'quality', 'auto']);
+
+export function scoreEvalOutput(rawOut, expected) {
+  const exp = String(expected || '').trim().toLowerCase();
+  const str = String(rawOut || '').trim();
+  // 1. Try structured JSON first
+  try {
+    const cleaned = str.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed.decision === 'string') {
+      return parsed.decision.trim().toLowerCase() === exp;
+    }
+  } catch {
+    // Fall through to semantic regex matching
+  }
+  const hasDeny = /\b(deny|denied|does not qualify|not qualify|ineligible|reject|rejected)\b/i.test(str);
+  const hasApprove = /\b(approve|approved|qualifies|eligible|full refund|instant refund)\b/i.test(str);
+  if (hasDeny && !hasApprove) return exp === 'deny';
+  if (hasApprove && !hasDeny) return exp === 'approve';
+  return str.toLowerCase().includes(exp);
+}
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -34,6 +65,15 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
     if (pathname === '/api/eval/team' && method === 'POST') {
       if (!config.enableEvalHooks) {
         return sendJson(res, 403, { error: 'Eval hooks disabled' });
+      }
+      if (body?.policy !== undefined && !VALID_POLICIES.has(body.policy)) {
+        return sendJson(res, 400, { error: `Invalid policy "${body.policy}"` });
+      }
+      if (body?.rpm !== undefined && (!Number.isFinite(Number(body.rpm)) || Number(body.rpm) <= 0)) {
+        return sendJson(res, 400, { error: 'rpm must be a positive number' });
+      }
+      if (body?.budget_inr !== undefined && (!Number.isFinite(Number(body.budget_inr)) || Number(body.budget_inr) < 0)) {
+        return sendJson(res, 400, { error: 'budget_inr must be >= 0' });
       }
       const created = createTeamWithKey(db, {
         name: body?.name || `Eval Team ${crypto.randomBytes(2).toString('hex')}`,
@@ -101,6 +141,32 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
           { id: 'auto', object: 'model', owned_by: 'tomato-gateway' },
           ...PROVIDER_CATALOG.map((p) => ({ id: p.model, object: 'model', owned_by: p.name })),
         ],
+      });
+    }
+
+    // ─── TENANT-SCOPED SELF-SERVICE ENDPOINTS (Team Bearer Auth) ─────────
+    if ((pathname === '/v1/traces' || pathname === '/v1/team') && method === 'GET') {
+      const authHeader = req.headers['authorization'] || '';
+      const rawKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!rawKey) {
+        return sendJson(res, 401, { error: { message: 'Missing Authorization: Bearer <api_key>', type: 'authentication_error' } });
+      }
+      const keyCtx = lookupKey(db, rawKey);
+      if (!keyCtx) {
+        return sendJson(res, 401, { error: { message: 'Invalid or revoked API key', type: 'authentication_error' } });
+      }
+      const requestedTeamId = url.searchParams.get('team_id');
+      if (requestedTeamId && requestedTeamId !== keyCtx.team.id) {
+        return sendJson(res, 403, { error: { message: 'Forbidden: cannot access another team data', type: 'authorization_error' } });
+      }
+      if (pathname === '/v1/team') {
+        const keys = db.prepare('SELECT key_prefix, label, active, rpm_override, created_at FROM api_keys WHERE team_id = ?').all(keyCtx.team.id);
+        return sendJson(res, 200, { team: { ...keyCtx.team, keys } });
+      }
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+      const rows = db.prepare('SELECT * FROM traces WHERE team_id = ? ORDER BY created_at DESC LIMIT ?').all(keyCtx.team.id, limit);
+      return sendJson(res, 200, {
+        traces: rows.map((r) => ({ ...r, pii_types: safeJsonParse(r.pii_types, []) })),
       });
     }
 
@@ -276,6 +342,15 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
     }
 
     if (pathname === '/api/teams' && method === 'POST') {
+      if (body?.policy !== undefined && !VALID_POLICIES.has(body.policy)) {
+        return sendJson(res, 400, { error: `Invalid policy "${body.policy}"` });
+      }
+      if (body?.rpm !== undefined && (!Number.isFinite(Number(body.rpm)) || Number(body.rpm) <= 0)) {
+        return sendJson(res, 400, { error: 'rpm must be a positive number' });
+      }
+      if (body?.budget_inr !== undefined && (!Number.isFinite(Number(body.budget_inr)) || Number(body.budget_inr) < 0)) {
+        return sendJson(res, 400, { error: 'budget_inr must be >= 0' });
+      }
       const created = createTeamWithKey(db, body || {});
       return sendJson(res, 201, created);
     }
@@ -285,6 +360,19 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       const teamId = teamMatch[1];
       const existing = getTeamById(db, teamId);
       if (!existing) return sendJson(res, 404, { error: 'Team not found' });
+
+      if (body?.policy !== undefined && !VALID_POLICIES.has(body.policy)) {
+        return sendJson(res, 400, { error: `Invalid policy "${body.policy}"` });
+      }
+      if (body?.rpm !== undefined && (!Number.isFinite(Number(body.rpm)) || Number(body.rpm) <= 0)) {
+        return sendJson(res, 400, { error: 'rpm must be a positive number' });
+      }
+      if (body?.budget_inr !== undefined && (!Number.isFinite(Number(body.budget_inr)) || Number(body.budget_inr) < 0)) {
+        return sendJson(res, 400, { error: 'budget_inr must be >= 0' });
+      }
+      if (body?.cache_threshold !== undefined && (Number(body.cache_threshold) < 0 || Number(body.cache_threshold) > 1)) {
+        return sendJson(res, 400, { error: 'cache_threshold must be between 0 and 1' });
+      }
 
       const policy = body?.policy ?? existing.policy;
       const rpm = body?.rpm !== undefined ? Number(body.rpm) : existing.rpm;
@@ -309,9 +397,9 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       const rawKey = generateApiKey('tm');
       const now = new Date().toISOString();
       db.prepare(`
-        INSERT INTO api_keys (key_hash, key_prefix, raw_key, team_id, label, rpm_override, active, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-      `).run(hashApiKey(rawKey), rawKey.slice(0, 10) + '...', rawKey, teamId, body?.label || 'secondary', body?.rpm_override ?? null, now);
+        INSERT INTO api_keys (key_hash, key_prefix, team_id, label, rpm_override, active, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+      `).run(hashApiKey(rawKey), rawKey.slice(0, 10) + '...', teamId, body?.label || 'secondary', body?.rpm_override ?? null, now);
       return sendJson(res, 201, { api_key: rawKey, key_prefix: rawKey.slice(0, 10) + '...' });
     }
 
@@ -340,11 +428,9 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
     const promoteMatch = pathname.match(/^\/api\/prompts\/([^/]+)\/promote$/);
     if (promoteMatch && method === 'POST') {
       const promptId = promoteMatch[1];
-      const p = db.prepare('SELECT * FROM prompts WHERE id = ?').get(promptId);
-      if (!p) return sendJson(res, 404, { error: 'Prompt version not found' });
-      db.prepare('UPDATE prompts SET is_promoted = 0 WHERE name = ?').run(p.name);
-      db.prepare('UPDATE prompts SET is_promoted = 1 WHERE id = ?').run(promptId);
-      return sendJson(res, 200, { promoted: { id: p.id, name: p.name, version: p.version } });
+      const promoted = promotePromptVersion(db, promptId);
+      if (!promoted) return sendJson(res, 404, { error: 'Prompt version not found' });
+      return sendJson(res, 200, { promoted });
     }
 
     // ─── EVAL DATASETS & COMPARISON RUNS (M6) ─────────────────────────────
@@ -367,6 +453,12 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
         ? body.models
         : ['gpt-4o-mini', 'gemini-2.5-flash'];
 
+      for (const m of modelNames) {
+        if (!KNOWN_MODELS.has(m)) {
+          return sendJson(res, 400, { error: `Unknown eval model "${m}"` });
+        }
+      }
+
       const dataset = db.prepare('SELECT * FROM eval_datasets WHERE id = ?').get(datasetId);
       if (!dataset) return sendJson(res, 404, { error: 'Dataset not found' });
       const cases = safeJsonParse(dataset.cases_json, []);
@@ -376,7 +468,8 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       const matrix = [];
       for (const pv of versions) {
         for (const modelName of modelNames) {
-          const spec = PROVIDER_CATALOG.find((p) => p.model === modelName) || PROVIDER_CATALOG[0];
+          const spec = KNOWN_MODELS.get(modelName);
+          const isReal = hasRealProviderKey(spec.name) && process.env.FORCE_SIMULATED_PROVIDERS !== 'true';
           let correct = 0;
           let totalLatency = 0;
           let totalCost = 0;
@@ -384,23 +477,13 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
           for (const c of cases) {
             const promptText = renderPromptTemplate(pv.template, c.input);
             const t0 = performance.now();
-            let comp;
-            try {
-              comp = await callProvider({
-                providerSpec: spec,
-                body: { messages: [{ role: 'user', content: promptText }] },
-              });
-            } catch {
-              // If upstream model endpoint is unavailable (e.g. 404/quota/offline), fall back to deterministic eval mode
-              comp = await callProvider({
-                providerSpec: spec,
-                body: { messages: [{ role: 'user', content: promptText }], _forceSimulated: true },
-              });
-            }
+            const comp = await callProvider({
+              providerSpec: spec,
+              body: { messages: [{ role: 'user', content: promptText }] },
+            });
             totalLatency += performance.now() - t0;
-            const out = String(comp.choices?.[0]?.message?.content || '').toLowerCase();
-            const predicted = out.includes('deny') || out.includes('does not qualify') ? 'deny' : 'approve';
-            if (predicted === c.expected) correct += 1;
+            const out = String(comp.choices?.[0]?.message?.content || '');
+            if (scoreEvalOutput(out, c.expected)) correct += 1;
             totalCost += calculateCostInr(spec, comp.usage?.prompt_tokens || 0, comp.usage?.completion_tokens || 0);
           }
 
@@ -410,6 +493,7 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
             is_promoted: Boolean(pv.is_promoted),
             model: spec.model,
             provider: spec.name,
+            mode: isReal ? 'real' : 'simulated',
             cases_total: cases.length,
             accuracy_pct: Number(((correct / Math.max(1, cases.length)) * 100).toFixed(1)),
             avg_latency_ms: Number((totalLatency / Math.max(1, cases.length)).toFixed(2)),
@@ -428,7 +512,12 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       return sendJson(res, 200, { id: runId, ...summary });
     }
 
-    // ─── CIRCUIT BREAKER RESET (helper for demos) ─────────────────────────
+    // ─── CACHE INVALIDATION & CIRCUIT BREAKER RESET ───────────────────────
+    if (pathname === '/api/cache/invalidate' && method === 'POST') {
+      semanticCache.clearTeam(body?.team_id || undefined);
+      return sendJson(res, 200, { cleared: body?.team_id || 'all', cache: semanticCache.getMetrics() });
+    }
+
     if (pathname === '/api/circuit-breakers/reset' && method === 'POST') {
       circuitBreaker.reset(body?.provider);
       return sendJson(res, 200, { circuit_breakers: circuitBreaker.getStatus() });

@@ -72,10 +72,13 @@ const AGENT_TOOLS = [
 
 export async function runRefundAgent({
   gatewayUrl = `http://localhost:${config.port}`,
-  apiKey = 'tm_demo_support_key_001',
+  apiKey = process.env.TOMATO_API_KEY || (process.env.NODE_ENV !== 'production' ? 'tm_demo_support_key_001' : ''),
   userMessage = 'Hi, my order ORD-1001 arrived crushed and cold. My phone is 9876543210. Please help with a refund!',
   ordersDbPath,
 } = {}) {
+  if (!apiKey) {
+    throw new Error('TOMATO_API_KEY is required in production mode');
+  }
   const ordersDb = initOrdersDb(ordersDbPath);
   const messages = [
     { role: 'system', content: 'You are Tomato Refund Resolution Agent. Always verify orders via lookup_order before deciding.' },

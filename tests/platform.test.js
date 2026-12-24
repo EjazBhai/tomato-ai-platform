@@ -1,4 +1,8 @@
 process.env.FORCE_SIMULATED_PROVIDERS = 'true';
+process.env.ENABLE_EVAL_HOOKS = 'true';
+const ADMIN_KEY = 'test-admin-secret-platform';
+process.env.ADMIN_API_KEY = ADMIN_KEY;
+const adminHeaders = { 'content-type': 'application/json', 'x-admin-key': ADMIN_KEY };
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +26,7 @@ after(async () => {
 });
 
 test('Eval hooks: GET /api/eval/providers and POST /api/eval/team', async () => {
-  const pRes = await fetch(`${baseUrl}/api/eval/providers`);
+  const pRes = await fetch(`${baseUrl}/api/eval/providers`, { headers: adminHeaders });
   assert.equal(pRes.status, 200);
   const pData = await pRes.json();
   assert.ok(Array.isArray(pData.providers) && pData.providers.length >= 2);
@@ -31,7 +35,7 @@ test('Eval hooks: GET /api/eval/providers and POST /api/eval/team', async () => 
 
   const tRes = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ rpm: 60, budget_inr: 100, blocked_topics: ['secret sauce'] }),
   });
   assert.equal(tRes.status, 200);
@@ -42,7 +46,7 @@ test('Eval hooks: GET /api/eval/providers and POST /api/eval/team', async () => 
 test('M1: OpenAI-compatible chat completion, SSE streaming & tool calls', async () => {
   const tRes = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ rpm: 100, budget_inr: 50 }),
   });
   const { api_key } = await tRes.json();
@@ -89,7 +93,7 @@ test('M1: OpenAI-compatible chat completion, SSE streaming & tool calls', async 
 test('M2: Chaos header triggers automatic fallback and request still succeeds', async () => {
   const tRes = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ policy: 'cheapest', rpm: 100, budget_inr: 50 }),
   });
   const { api_key } = await tRes.json();
@@ -131,7 +135,7 @@ test('M3: RPM rate limit and INR budget enforcement return clear 429', async () 
   // RPM test
   const t1 = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ rpm: 2, budget_inr: 50 }),
   });
   const { api_key: k1 } = await t1.json();
@@ -153,7 +157,7 @@ test('M3: RPM rate limit and INR budget enforcement return clear 429', async () 
   // Budget test (0 INR budget)
   const t2 = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ rpm: 100, budget_inr: 0 }),
   });
   const { api_key: k2 } = await t2.json();
@@ -171,7 +175,7 @@ test('M4: Semantic cache hits for same team, isolates across teams, rejects diff
   const mk = async () => {
     const r = await fetch(`${baseUrl}/api/eval/team`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({ rpm: 100, budget_inr: 50 }),
     });
     return (await r.json()).api_key;
@@ -214,7 +218,7 @@ test('M5: PII redaction (EN + Hindi Devanagari), blocked topics, and JSON-schema
 
   const tRes = await fetch(`${baseUrl}/api/eval/team`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ blocked_topics: ['competitor secret'], rpm: 100, budget_inr: 50 }),
   });
   const { api_key } = await tRes.json();
@@ -261,7 +265,7 @@ test('M5: PII redaction (EN + Hindi Devanagari), blocked topics, and JSON-schema
 test('M6: Prompt registry eval comparison (v1 vs v2 x 2 models) & live promotion', async () => {
   const eRes = await fetch(`${baseUrl}/api/evals/run`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: adminHeaders,
     body: JSON.stringify({ prompt_name: 'refund_triage', dataset_id: 'ds_refund_gold' }),
   });
   assert.equal(eRes.status, 200);
@@ -269,7 +273,7 @@ test('M6: Prompt registry eval comparison (v1 vs v2 x 2 models) & live promotion
   assert.equal(eData.matrix.length, 4); // 2 versions x 2 models
 
   const v2 = eData.matrix.find((m) => m.prompt_version === 2);
-  const pRes = await fetch(`${baseUrl}/api/prompts/${v2.prompt_id}/promote`, { method: 'POST' });
+  const pRes = await fetch(`${baseUrl}/api/prompts/${v2.prompt_id}/promote`, { method: 'POST', headers: adminHeaders });
   assert.equal(pRes.status, 200);
   const pData = await pRes.json();
   assert.equal(pData.promoted.version, 2);
@@ -287,7 +291,7 @@ test('M7 & M8: Refund agent executes end-to-end through gateway and writes async
 
   // Flush async trace pipeline and verify metrics & zero phone leakage in trace store
   app.tracePipeline.flush(true);
-  const tracesRes = await fetch(`${baseUrl}/api/traces?limit=20`);
+  const tracesRes = await fetch(`${baseUrl}/api/traces?limit=20`, { headers: adminHeaders });
   const { traces } = await tracesRes.json();
   assert.ok(traces.length > 0);
   for (const t of traces) {

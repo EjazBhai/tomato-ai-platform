@@ -100,18 +100,29 @@ export function createApp({ dbPath } = {}) {
         );
       }
 
-      // Optional Admin Auth guard on mutating Control Plane routes (enabled when ADMIN_API_KEY is set)
-      const isAdminMutation =
-        (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') &&
-        (url.pathname.startsWith('/api/teams') ||
-          url.pathname.startsWith('/api/prompts') ||
-          url.pathname.startsWith('/api/circuit-breakers'));
-      if (isAdminMutation && !verifyAdminAuth(req)) {
-        res.writeHead(401, {
-          'content-type': 'application/json',
-          'www-authenticate': 'Basic realm="Tomato AI Admin"',
-        });
-        return res.end(JSON.stringify({ error: { message: 'Admin authentication required (X-Admin-Key or Basic auth)' } }));
+      // Admin Auth guard on ALL /api/* control-plane routes and /metrics (FAILS CLOSED if ADMIN_API_KEY unset)
+      // Exception: grader eval hooks (/api/eval/team, /api/eval/providers) ONLY when ENABLE_EVAL_HOOKS=true
+      const isPublicEvalHook =
+        config.enableEvalHooks &&
+        ((url.pathname === '/api/eval/team' && req.method === 'POST') ||
+          (url.pathname === '/api/eval/providers' && req.method === 'GET'));
+
+      if (!isPublicEvalHook && (url.pathname.startsWith('/api/') || url.pathname === '/metrics')) {
+        if (!verifyAdminAuth(req)) {
+          res.writeHead(401, {
+            'content-type': 'application/json',
+            'www-authenticate': 'Basic realm="Tomato AI Admin"',
+          });
+          return res.end(
+            JSON.stringify({
+              error: {
+                message: 'Admin authentication required (X-Admin-Key, Bearer, or Basic auth)',
+                type: 'authentication_error',
+                code: 'admin_auth_required',
+              },
+            })
+          );
+        }
       }
 
       // Control Plane & Eval Hooks

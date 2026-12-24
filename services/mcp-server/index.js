@@ -37,25 +37,41 @@ const TOOLS = [
 
 function executeTool(name, args = {}) {
   if (name === 'top_spending_teams') {
-    const limit = Math.min(20, Number(args.limit || 5));
+    const limit = Math.max(1, Math.min(20, Math.floor(Number(args.limit || 5))));
     const window = args.window || 'all_time';
-    let where = '';
+    if (!['yesterday', 'last_24h', 'all_time'].includes(window)) {
+      throw new Error(`Invalid window "${window}"`);
+    }
+    let rows;
     if (window === 'yesterday' || window === 'last_24h') {
       const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-      where = `WHERE created_at >= '${cutoff}'`;
+      rows = db.prepare(`
+        SELECT team_id, COALESCE(team_name, team_id) AS team_name,
+               COUNT(*) AS requests,
+               ROUND(SUM(cost_inr), 4) AS spend_inr,
+               SUM(total_tokens) AS total_tokens,
+               SUM(cache_hit) AS cache_hits,
+               SUM(fallback_used) AS fallbacks
+        FROM traces
+        WHERE created_at >= ?
+        GROUP BY team_id
+        ORDER BY spend_inr DESC
+        LIMIT ?
+      `).all(cutoff, limit);
+    } else {
+      rows = db.prepare(`
+        SELECT team_id, COALESCE(team_name, team_id) AS team_name,
+               COUNT(*) AS requests,
+               ROUND(SUM(cost_inr), 4) AS spend_inr,
+               SUM(total_tokens) AS total_tokens,
+               SUM(cache_hit) AS cache_hits,
+               SUM(fallback_used) AS fallbacks
+        FROM traces
+        GROUP BY team_id
+        ORDER BY spend_inr DESC
+        LIMIT ?
+      `).all(limit);
     }
-    const rows = db.prepare(`
-      SELECT team_id, COALESCE(team_name, team_id) AS team_name,
-             COUNT(*) AS requests,
-             ROUND(SUM(cost_inr), 4) AS spend_inr,
-             SUM(total_tokens) AS total_tokens,
-             SUM(cache_hit) AS cache_hits,
-             SUM(fallback_used) AS fallbacks
-      FROM traces ${where}
-      GROUP BY team_id
-      ORDER BY spend_inr DESC
-      LIMIT ?
-    `).all(limit);
     return { window, top_team: rows[0] || null, teams: rows };
   }
 

@@ -24,8 +24,9 @@ test('Enterprise: MinimalRedisClient reports disabled when REDIS_URL unset', asy
   assert.equal(await client.ping(), false);
 });
 
-test('Enterprise: verifyAdminAuth allows all when ADMIN_API_KEY unset', () => {
-  assert.equal(verifyAdminAuth({ headers: {} }, ''), true);
+test('Enterprise: verifyAdminAuth FAILS CLOSED when ADMIN_API_KEY unset', () => {
+  assert.equal(verifyAdminAuth({ headers: {} }, ''), false);
+  assert.equal(verifyAdminAuth({ headers: { 'x-admin-key': 'anything' } }, ''), false);
 });
 
 test('Enterprise: verifyAdminAuth enforces constant-time X-Admin-Key and Basic auth', () => {
