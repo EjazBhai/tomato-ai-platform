@@ -24,6 +24,13 @@ test('Enterprise: GET /health/deep returns structured DB, memory, trace, and CB 
     assert.equal(b.status, 200);
     const bd = await b.json();
     assert.ok(bd.counts.teams >= 1);
+
+    const fUnauth = await fetch(`${url}/api/failures`);
+    assert.equal(fUnauth.status, 401);
+    const f = await fetch(`${url}/api/failures`, { headers: { 'x-admin-key': 'deep-health-admin-key' } });
+    assert.equal(f.status, 200);
+    const fd = await f.json();
+    assert.ok(typeof fd.total_incidents === 'number' && Array.isArray(fd.incidents));
   } finally {
     await app.stop();
     if (prev === undefined) delete process.env.ADMIN_API_KEY;

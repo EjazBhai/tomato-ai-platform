@@ -379,6 +379,35 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       });
     }
 
+    // ─── RAW FAILURE & INCIDENT ANALYSIS (/api/failures) ──────────────────
+    if (pathname === '/api/failures' && method === 'GET') {
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+      const rows = db.prepare(`
+        SELECT request_id, team_id, team_name, provider, model_served, route_policy,
+               status_code, error, fallback_used, fallback_from, guardrail_blocked,
+               schema_repaired, pii_redacted_count, latency_ms, prompt_preview, created_at
+        FROM traces
+        WHERE status_code >= 400 OR fallback_used = 1 OR guardrail_blocked = 1 OR schema_repaired = 1 OR error IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT ?
+      `).all(limit);
+
+      const byStatus = {};
+      const byProvider = {};
+      for (const r of rows) {
+        byStatus[r.status_code] = (byStatus[r.status_code] || 0) + 1;
+        const pKey = r.fallback_from || r.provider || 'unknown';
+        byProvider[pKey] = (byProvider[pKey] || 0) + 1;
+      }
+
+      return sendJson(res, 200, {
+        total_incidents: rows.length,
+        by_status: byStatus,
+        by_provider: byProvider,
+        incidents: rows,
+      });
+    }
+
     if (pathname === '/api/traces' && method === 'GET') {
       const limit = Math.min(200, Number(url.searchParams.get('limit') || 50));
       const teamId = url.searchParams.get('team_id');
