@@ -412,6 +412,40 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       });
     }
 
+    // ─── SHADOW TRAFFIC COMPARISON REPORT (G3) ────────────────────────────
+    if (pathname === '/api/shadow-report' && method === 'GET') {
+      const prodRows = db.prepare("SELECT latency_ms, cost_inr, status_code, provider, model_served FROM traces WHERE route_policy != 'shadow' OR route_policy IS NULL").all();
+      const shadowRows = db.prepare("SELECT latency_ms, cost_inr, status_code, provider, model_served, shadow_model FROM traces WHERE route_policy = 'shadow'").all();
+
+      const summarize = (rows) => {
+        const lats = rows.map((r) => Number(r.latency_ms || 0)).sort((a, b) => a - b);
+        const avgLat = rows.length ? Number((lats.reduce((a, b) => a + b, 0) / rows.length).toFixed(2)) : 0;
+        const errors = rows.filter((r) => r.status_code >= 400).length;
+        return {
+          samples: rows.length,
+          avg_latency_ms: avgLat,
+          p50_latency_ms: percentile(lats, 50),
+          p90_latency_ms: percentile(lats, 90),
+          p95_latency_ms: percentile(lats, 95),
+          error_rate_pct: rows.length ? Number(((errors / rows.length) * 100).toFixed(2)) : 0,
+        };
+      };
+
+      const prod = summarize(prodRows);
+      const shadow = summarize(shadowRows);
+      return sendJson(res, 200, {
+        production: prod,
+        shadow,
+        latency_delta_ms: shadow.samples ? Number((shadow.p95_latency_ms - prod.p95_latency_ms).toFixed(2)) : null,
+        recommendation:
+          shadow.samples < 5
+            ? 'collect_more_shadow_samples'
+            : shadow.error_rate_pct <= prod.error_rate_pct && shadow.p95_latency_ms <= prod.p95_latency_ms
+              ? 'candidate_ready_for_canary'
+              : 'keep_current_production',
+      });
+    }
+
     if (pathname === '/api/traces' && method === 'GET') {
       const limit = Math.min(200, Number(url.searchParams.get('limit') || 50));
       const teamId = url.searchParams.get('team_id');

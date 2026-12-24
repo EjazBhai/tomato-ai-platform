@@ -31,6 +31,11 @@ test('Enterprise: GET /health/deep returns structured DB, memory, trace, and CB 
     assert.equal(f.status, 200);
     const fd = await f.json();
     assert.ok(typeof fd.total_incidents === 'number' && Array.isArray(fd.incidents));
+
+    const sr = await fetch(`${url}/api/shadow-report`, { headers: { 'x-admin-key': 'deep-health-admin-key' } });
+    assert.equal(sr.status, 200);
+    const srd = await sr.json();
+    assert.ok(srd.production && srd.shadow && srd.recommendation);
   } finally {
     await app.stop();
     if (prev === undefined) delete process.env.ADMIN_API_KEY;
