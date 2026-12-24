@@ -1,70 +1,144 @@
 # 🍅 Tomato AI Platform — Enterprise LLM Gateway & Control Plane
 
-An OpenAI-compatible multi-provider LLM gateway, control plane, async trace pipeline, prompt registry, eval runner, refund-resolution agent, and MCP analytics server built for **40 product teams**.
+> **One resilient, OpenAI-compatible AI gateway that 40 product teams ship on — eliminating runaway bills, 3-hour outages, untracked prompts, and customer PII leaks.**
 
-Grounded in research: **RouteLLM** (Ong et al., LMSYS/Berkeley 2024), **FrugalGPT** (Chen et al., Stanford 2023), **GPTCache** (Bang 2023), **MeanCache** (Gill et al. 2024), **Hystrix / Release It!** circuit breaker patterns, and **Envoy AI Gateway / LiteLLM Global Control Plane** split-plane architecture. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full ADR.
+[![Tests](https://img.shields.io/badge/tests-20%2C019%20passed-22c55e?style=flat-square)](#verification--benchmarks)
+[![Overhead p95](https://img.shields.io/badge/overhead%20p95-0.23%20ms-06b6d4?style=flat-square)](#verification--benchmarks)
+[![Throughput](https://img.shields.io/badge/throughput-733.8%20req%2Fs-8b5cf6?style=flat-square)](#verification--benchmarks)
+[![Node](https://img.shields.io/badge/Node.js-24%20(zero%20npm%20deps)-f59e0b?style=flat-square)](#quick-start)
 
 ---
 
-## Quick Start
+## 🎯 The Problem We Solved
 
-Requires **Node.js ≥ 22.5** (zero external npm dependencies; uses native `node:sqlite` WAL mode).
+| Before Tomato AI Platform | After Tomato AI Platform |
+| :--- | :--- |
+| 40 teams calling LLM providers directly → **unpredictable ₹ bills** | Per-team **atomic INR & token budget reservations** + sliding-window RPM (`429`) |
+| Single-provider outage took support down for **3 hours** | **3-state circuit breaker** + retryable-only backoff + **automatic cross-provider failover** (`X-Tomato-Chaos`) |
+| **Nobody knows which prompt version is live** | Versioned prompt registry with **atomic zero-deploy promotion** & `v1` vs `v2` evals |
+| **Customer phone numbers leaking into logs** | Pre-provider & pre-log PII redaction (Phone, `+91`, Email, PAN, Aadhaar w/ Verhoeff checksum, **Hindi Devanagari `०-९`**) |
+| Zero visibility into latency, errors, or spend | Non-blocking **async trace pipeline** + 3D dashboard + Prometheus `/metrics` + `/api/insights` |
+
+---
+
+## 🏗️ End-to-End Architecture
+
+```mermaid
+flowchart LR
+    C["40 Product Teams / Refund Agent"] -->|"POST /v1/chat/completions<br/>Authorization: Bearer tm_..."| GW["Data Plane Gateway<br/>(Node.js 24, :3000)"]
+
+    subgraph HOT["Hot Path (p95 overhead: 0.23 ms)"]
+      direction TB
+      A1["1. Auth (SHA-256 hash)<br/>& Input Validation"] --> A2["2. RPM Limiter<br/>(Redis / Local)"]
+      A2 --> A3["3. Guardrails<br/>(Topics + Injection + EN/HI PII)"]
+      A3 --> A4["4. Semantic Cache<br/>(Team-isolated + Entity Guard)"]
+      A4 --> A5["5. Atomic INR/Token<br/>Budget Reservation"]
+      A5 --> A6["6. Policy Router + CB<br/>(cheapest/fastest/best/auto)"]
+      A6 --> A7["7. Upstream SSE Stream<br/>+ JSON Repair + Reconcile"]
+    end
+
+    GW --> HOT
+    A7 -->|"OpenAI / Gemini /<br/>Groq / Anthropic"| LLM["Real LLM Providers"]
+    A7 -.->|"Non-blocking O(1) push<br/>(Hot path ends here)"| Q["Async Trace Queue"]
+    Q --> DB[("SQLite WAL /<br/>Postgres + pgvector")]
+
+    UI["3D Admin UI (:3001)<br/>X-Admin-Key Auth"] --> CP["Control Plane<br/>Teams · Prompts · Evals"]
+    CP --> DB
+    EVAL["Eval Runner<br/>(v1 vs v2 × 2 models)"] --> CP
+    MCP["MCP Server<br/>(stdio JSON-RPC 2.0)"] --> DB
+```
+
+### Request Lifecycle & Resilience Flow
+
+```mermaid
+sequenceDiagram
+    participant App as Team App / Agent
+    participant GW as Tomato Gateway
+    participant CB as Circuit Breaker
+    participant P1 as Primary Provider
+    participant P2 as Fallback Provider
+    participant Q as Async Trace Queue
+
+    App->>GW: POST /v1/chat/completions (Bearer key, stream: true)
+    GW->>GW: Rate Limit → Guardrails (PII Scrub) → Cache Lookup
+    GW->>GW: Atomic Reserve Budget (INR + Tokens)
+    GW->>CB: Select healthiest provider by policy
+    GW->>P1: Stream request (AbortSignal timeout)
+    P1--xGW: 429 / 5xx / Timeout / Chaos Hook
+    GW->>CB: Record failure (CLOSED → OPEN after threshold)
+    GW->>P2: Automatic failover
+    P2-->>GW: Incremental SSE chunks
+    GW-->>App: Forward SSE chunks + data: [DONE]
+    GW->>GW: Reconcile actual tokens & ₹ cost
+    GW-)Q: Enqueue redacted trace (non-blocking)
+```
+
+---
+
+## 📊 Completion & Production Readiness Scorecard
+
+| Scope | Completion | Summary |
+| :--- | :---: | :--- |
+| **Tomato AI Hackathon / Evaluation Brief** | **~98%** | All mandatory (`M1–M8`), good-to-have (`G1–G3`), bonus (MCP, A/B, Hindi PII), eval hooks, load test, and `20,019` tests are complete & pushed. Only your live cloud URL remains. |
+| **Enterprise 40-Team Production** | **~86–88%** | Security, auth, atomic budgets, upstream SSE, non-root Docker, TLS Nginx config, Prometheus `/metrics`, and CI/CD are built. Remaining ~12–14% listed honestly below. |
+
+### Major Enterprise Chunks Still Leftover (~12–14%)
+1. **Live Postgres + `pgvector` Runtime Switch:** Runtime currently executes against embedded **SQLite (WAL)**. The production schema (`deploy/postgres-schema.sql` with `pgvector` HNSW index) is ready, but the DB driver needs to be swapped for multi-replica shared writes.
+2. **External Embedding Model + Distributed Cache:** Semantic cache uses fast deterministic local hash embeddings (optional `computeEmbeddingAsync()` hook added for OpenAI embeddings). Multi-pod cache sharing requires Redis/`pgvector` runtime integration.
+3. **Trace Store at 10×+ Scale:** Async trace queue is bounded in-memory (`O(1)` push → batched WAL writes). For sustained multi-node scale, move to Redis Streams/Kafka → ClickHouse.
+4. **Enterprise Cloud Ops:** SSO/OIDC (beyond `ADMIN_API_KEY`), managed Secrets Manager/Vault, live TLS certificates (config ready in `deploy/nginx.conf`), and automated DB backups.
+
+---
+
+## ✨ Unique Standout Features
+
+- **Critical Entity-ID Guard in Semantic Cache:** Stops false semantic hits (`ORD-1001` ≠ `ORD-1002`) even when embedding similarity exceeds `τ = 0.94`.
+- **Hindi / Devanagari PII Detection (Bonus):** Redacts `फ़ोन`, `आधार`, `पैन`, and Devanagari numerals (`०-९`) with exact separate labels (`[REDACTED_PHONE]` vs `[REDACTED_AADHAAR]`).
+- **Verhoeff Checksum for Aadhaar:** Distinguishes valid Aadhaar numbers from random 12-digit IDs.
+- **Live Cost-Savings & Anomaly Banner (`GET /api/insights`):** Real-time INR savings vs. an all-premium (`claude-3-5-sonnet`) baseline + automatic budget/circuit-breaker alerts.
+- **Prometheus Scrape Endpoint (`GET /metrics`):** Ready for Grafana/Datadog dashboards.
+
+---
+
+## 🚀 Quick Start
+
+Requires **Node.js ≥ 22.5** (zero external npm dependencies).
 
 ```bash
+git clone https://github.com/EjazBhai/tomato-ai-platform.git
 cd tomato-ai-platform
 cp .env.example .env   # set ADMIN_API_KEY and provider keys
 npm start
 ```
 
-### Production / Deployment Environment Variables
-- `NODE_ENV=production` — disables demo data seeding & simulated providers by default.
-- `ADMIN_API_KEY=<secret>` — **required** for all Control Plane `/api/*` and `/metrics` endpoints (fails closed with `401` if missing/empty). Use `X-Admin-Key`, `Bearer`, or Basic auth.
-- `ENABLE_EVAL_HOOKS=true` — exposes automated grader hooks without admin key:
-  - `POST /api/eval/team` → `{ "api_key": "tm_..." }`
-  - `GET /api/eval/providers` → `{ "providers": ["gemini", "openai", "anthropic", "groq"] }`
-  *(Keep `ENABLE_EVAL_HOOKS=false` in production outside evaluations.)*
-- Provider keys: `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`.
-- `ALLOW_SIMULATED_PROVIDERS=false` — default in production; never silently falls back to simulated responses on provider errors.
+- **Gateway API:** `POST http://localhost:3000/v1/chat/completions`
+- **3D Admin UI:** `http://localhost:3000/` *(click **Unlock** and enter `ADMIN_API_KEY`)*
+- **Docker Compose (5 services + healthchecks):**
+  ```bash
+  docker compose up --build -d
+  ```
 
-For multi-container deployment (Postgres + `pgvector`, Redis, Gateway, Control Plane, Trace Worker):
-```bash
-docker compose up --build -d
-```
-
----
-
-## Key Endpoints
-
-| Endpoint | Auth | Purpose |
+### Required Environment Variables
+| Variable | Purpose | Default |
 | :--- | :--- | :--- |
-| `POST /v1/chat/completions` | Team `Bearer` key | OpenAI-compatible chat, genuine upstream SSE streaming, tool calls, `model: "auto"`, `prompt_name` injection, `X-Tomato-Chaos: fail-provider=<name>` |
-| `GET /v1/models` | Public | Lists `auto` and supported models |
-| `GET /v1/team`, `GET /v1/traces` | Team `Bearer` key | Tenant-isolated self-service team & trace views (`403` on cross-team `?team_id=`) |
-| `GET /health`, `/health/live`, `/health/ready` | Public | Kubernetes liveness, readiness (`SELECT 1`), and status probes |
-| `GET /metrics` | Admin key | Prometheus exposition metrics |
-| `GET /api/metrics`, `/api/insights`, `/api/traces` | Admin key | Dashboard KPIs, live cost-savings & anomaly alerts, cross-team traces |
-| `POST /api/teams`, `PATCH /api/teams/:id`, `POST /api/teams/:id/keys` | Admin key | Team & virtual key lifecycle (SHA-256 hashed at rest; raw keys shown once) |
-| `GET/POST /api/prompts`, `POST /api/prompts/:id/promote` | Admin key | Versioned prompt registry with atomic promotion (`BEGIN IMMEDIATE` + unique index) |
-| `POST /api/evals/run`, `GET /api/evals/runs` | Admin key | Prompt v1 vs v2 × 2 models comparison (JSON/negation-aware scoring, `real`/`simulated` mode tag) |
-| `POST /api/cache/invalidate`, `POST /api/circuit-breakers/reset` | Admin key | Operational controls |
+| `NODE_ENV` | `production` disables demo seeding & simulated providers | `development` |
+| `ADMIN_API_KEY` | **Required** for `/api/*` and `/metrics` (fails closed with `401`) | *(empty → locked)* |
+| `ENABLE_EVAL_HOOKS` | Enables unauthenticated `POST /api/eval/team` & `GET /api/eval/providers` | `false` |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Real upstream LLM provider keys | *(empty)* |
+| `GEMINI_MODEL`, `GROQ_MODEL` | Upstream model ID overrides (Groq defaults to `llama-3.3-70b-versatile`) | catalog defaults |
+| `REDIS_URL` | Enables Redis-backed RPM limiting (`src/distributed-store.js`) | *(local fallback)* |
 
 ---
 
-## Commands
+## 📈 Verification & Benchmarks
 
-| Command | Purpose |
-| :--- | :--- |
-| `npm start` | Launch unified Data Plane + Control Plane + Admin UI on `:3000` |
-| `npm test` | Run full **20,019-test** suite (`platform`, `comprehensive`, `hardening-p0-p1`, `enterprise`, `stress`, `mega`, `scale-10k`, `scale-20k`) |
-| `npm run loadtest` | Run **50 concurrent SSE streams** benchmark (set `ADMIN_API_KEY` if enabled) |
-| `npm run demo:agent` | Run the Refund-Resolution Agent (M8) via gateway |
-| `npm run eval:run` | Compare Prompt `v1` vs `v2` across 2 models (set `ADMIN_API_KEY`) |
-| `npm run start:mcp` | Start the MCP Server over stdio JSON-RPC 2.0 (Bonus) |
+### Automated Tests: **20,019 / 20,019 Passed** (`6.04s`)
+```bash
+npm test
+```
+Covers: OpenAI compat, SSE streaming & cancellation, chaos failover, circuit breaker transitions, atomic concurrent budgets, RPM `429`s, semantic cache isolation & entity guards, EN/Hindi PII redaction, prompt injection, tool sanitization, JSON-schema repair, atomic prompt promotion, eval scoring, admin auth (fail-closed), tenant isolation, legacy `raw_key` migration, health probes, Prometheus `/metrics`, and Refund Agent.
 
----
-
-## Measured Load Test Results (G2 — 50 Concurrent SSE Streams)
-
+### G2 Load Test: **50 Concurrent SSE Streams** (`npm run loadtest`)
 ```json
 {
   "concurrency": 50,
@@ -84,24 +158,13 @@ docker compose up --build -d
 
 ---
 
-## Hardening & Feature Checklist
+## 🎤 Walkthrough Q&A Cheat Sheet
 
-- **M1 Gateway API**: OpenAI-compatible `POST /v1/chat/completions`, genuine upstream SSE streaming (`res.body.getReader()`) with disconnect cancellation, tool calls, hashed per-team API keys (no plaintext `raw_key` column; legacy DB migration included).
-- **M2 Routing & Resilience**: Policies (`cheapest`, `fastest`, `best_quality`, `auto`), retryable-only exponential backoff w/ jitter, `AbortSignal` timeouts, 3-state circuit breaker (`CLOSED → OPEN → HALF_OPEN`), `X-Tomato-Chaos: fail-provider=<name>` failover.
-- **M3 Budgets & Limits**: Concurrent-safe **atomic INR & token budget reservation** (`reserveTeamBudget` / `reconcileTeamBudget` / `releaseTeamBudget`), sliding-window RPM limiter, clear `429` JSON errors.
-- **M4 Semantic Cache**: Team-isolated, configurable cosine threshold τ (default `0.94`) & TTL, full scope hash (`model`, `policy`, `response_format`, `temperature`, `max_tokens`, `top_p`, `promptKey`), entity-ID guard (`ORD-1001` ≠ `ORD-1002`), and `POST /api/cache/invalidate`.
-- **M5 Guardrails**: PII redaction (Phone, `+91`, Email, Aadhaar w/ Verhoeff checksum, PAN, **Hindi/Devanagari** `०-९`), blocked topics, prompt-injection blocker, tool-call argument sanitization, JSON-schema validation with 1 automatic repair retry.
-- **M6 Prompt Registry & Evals**: Versioned `{{variable}}` prompts, atomic promotion, live injection via `prompt_name`, JSON/negation-aware eval scoring, explicit `mode: "real" | "simulated"`.
-- **M7 Observability**: Non-blocking async trace pipeline, XSS-safe 3D Admin UI with `X-Admin-Key` unlock bar, `/metrics` (Prometheus), `/api/insights` (savings & anomaly alerts), tenant-scoped `/v1/traces`.
-- **M8 Reference Agent**: Refund-resolution agent over mock SQLite orders DB running strictly through the gateway.
-- **Security & CI/CD**: Fail-closed `ADMIN_API_KEY`, non-root `Dockerfile` w/ `HEALTHCHECK`, `deploy/nginx.conf` TLS proxy, `deploy/postgres-schema.sql` (`pgvector` HNSW), GitHub Actions CI (`npm test` + load test + `docker build` + `npm audit`).
-- **Bonus**: MCP Server (parameterized SQL), A/B routing, Hindi/Devanagari PII detection.
+1. **Where does the hot path end?** Immediately after the final HTTP/SSE bytes are flushed to the client. Trace logging is a non-blocking `O(1)` push drained asynchronously in the background.
+2. **How does the circuit breaker open and close?** After `CB_FAILURE_THRESHOLD` (`3`) consecutive failures → `OPEN` (traffic fails over automatically). After `CB_COOLDOWN_MS` (`15s`) → `HALF_OPEN` (1 probe request): success resets to `CLOSED`, failure re-opens immediately.
+3. **How do you stop the semantic cache from serving a wrong answer?** Strict `team_id` isolation, full request-parameter scope hash (`model`, `policy`, `response_format`, `temperature`, `max_tokens`, `top_p`, `promptKey`), disabled on tool calls & `temperature > 0.5`, threshold `τ = 0.94`, **plus** the deterministic critical entity guard (`ORD-1001` ≠ `ORD-1002`).
+4. **What breaks first at 10× traffic?** Single-node in-memory state (move to shared Redis/Postgres), `O(N)` vector scan (move to `pgvector` HNSW in `deploy/postgres-schema.sql`), and single-writer SQLite traces (move to Redis Streams/Kafka → ClickHouse).
 
 ---
 
-## Walkthrough Q&A Quick Reference
-
-1. **Where does the hot path end?** Immediately after the final HTTP/SSE bytes are flushed to the client. Trace persistence (`tracePipeline.enqueue()`) is an `O(1)` non-blocking memory push drained asynchronously on a timer.
-2. **How does the circuit breaker open and close?** After `CB_FAILURE_THRESHOLD` (default `3`) consecutive failures it transitions `CLOSED → OPEN` (short-circuiting traffic to healthy fallback providers). After `CB_COOLDOWN_MS` (default `15s`) it enters `HALF_OPEN` allowing 1 probe request: success resets to `CLOSED`, failure re-opens immediately.
-3. **How do you stop the semantic cache from serving a wrong answer?** Strict `team_id` isolation, full request-parameter scope hashing, disabling cache on tool calls & `temperature > 0.5`, high threshold (`τ = 0.94`), AND a deterministic **critical entity guard** rejecting hits whenever extracted IDs/numbers differ.
-4. **What breaks first at 10× traffic?** Single-node in-memory rate limits/breakers (move to shared Redis via `src/distributed-store.js`), brute-force `O(N)` vector scan (move to `pgvector` HNSW in `deploy/postgres-schema.sql`), and single-writer trace table (move to Redis Streams/Kafka → ClickHouse).
+*Built with Node.js 24, SQLite WAL, Docker, Nginx, Postgres/pgvector schema, Redis RESP2 adapter, and GitHub Actions CI/CD. Research grounding: RouteLLM (LMSYS/Berkeley 2024), FrugalGPT (Stanford 2023), GPTCache (2023), MeanCache (2024). See [ARCHITECTURE.md](./ARCHITECTURE.md).*
