@@ -264,6 +264,9 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
         '# HELP tomato_latency_p50_ms Median request latency in ms',
         '# TYPE tomato_latency_p50_ms gauge',
         `tomato_latency_p50_ms ${percentile(lats, 50)}`,
+        '# HELP tomato_latency_p90_ms 90th percentile request latency in ms',
+        '# TYPE tomato_latency_p90_ms gauge',
+        `tomato_latency_p90_ms ${percentile(lats, 90)}`,
         '# HELP tomato_latency_p95_ms 95th percentile request latency in ms',
         '# TYPE tomato_latency_p95_ms gauge',
         `tomato_latency_p95_ms ${percentile(lats, 95)}`,
@@ -364,6 +367,7 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
         summary: {
           total_requests: total,
           p50_latency_ms: percentile(latencies, 50),
+          p90_latency_ms: percentile(latencies, 90),
           p95_latency_ms: percentile(latencies, 95),
           p95_gateway_overhead_ms: percentile(overheads, 95),
           error_rate_pct: total > 0 ? Number(((errors / total) * 100).toFixed(2)) : 0,

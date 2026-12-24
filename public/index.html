@@ -548,7 +548,7 @@
       const kpis = [
         ['Total Requests', s.total_requests, 'async WAL trace store', 'linear-gradient(90deg,#22d3ee,#3b82f6)', '#67e8f9'],
         ['p50 Latency', `${s.p50_latency_ms} ms`, 'median end-to-end', 'linear-gradient(90deg,#10b981,#22d3ee)', '#34d399'],
-        ['p95 Latency', `${s.p95_latency_ms} ms`, `GW overhead p95: ${s.p95_gateway_overhead_ms} ms`, 'linear-gradient(90deg,#a78bfa,#22d3ee)', '#c4b5fd'],
+        ['p95 Latency', `${s.p95_latency_ms} ms`, `p90: ${s.p90_latency_ms ?? 0} ms · OH p95: ${s.p95_gateway_overhead_ms} ms`, 'linear-gradient(90deg,#a78bfa,#22d3ee)', '#c4b5fd'],
         ['Error Rate', `${s.error_rate_pct}%`, '4xx / 5xx combined', 'linear-gradient(90deg,#ff4d6d,#fb7185)', s.error_rate_pct > 0 ? '#ff8599' : '#34d399'],
         ['Cache Hit Rate', `${s.cache_hit_rate_pct}%`, `${d.cache.totalEntries} entries stored`, 'linear-gradient(90deg,#10b981,#a78bfa)', '#34d399'],
         ['Fallbacks', s.fallback_count, 'auto-recovered routes', 'linear-gradient(90deg,#f59e0b,#ff4d6d)', '#fbbf24'],

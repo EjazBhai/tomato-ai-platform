@@ -16,6 +16,7 @@
     "eval:run": "node services/eval-runner/index.js",
     "loadtest": "node scripts/loadtest.js",
     "backup": "node scripts/backup.js",
+    "seed:stress": "node scripts/seed-stress.js",
     "test": "node --test tests/*.test.js"
   },
   "keywords": [
