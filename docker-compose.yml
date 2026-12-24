@@ -1,0 +1,86 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: tomato
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "src/gateway-service.js"]
+    environment:
+      PORT: 3000
+      CONTROL_PLANE_URL: http://control-plane:3001
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
+      ENABLE_EVAL_HOOKS: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "src/control-plane-service.js"]
+    environment:
+      CONTROL_PLANE_PORT: 3001
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
+      ENABLE_EVAL_HOOKS: "true"
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  trace-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "src/trace-worker-service.js"]
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://tomato:tomato_dev_password@postgres:5432/tomato
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

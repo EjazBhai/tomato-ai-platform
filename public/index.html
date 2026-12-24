@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato AI Platform — 3D Control Plane &amp; Observability</title>
+  <style>
+    :root {
+      --bg: #070910;
+      --surface: rgba(17, 22, 36, 0.78);
+      --surface-solid: #111624;
+      --surface-2: rgba(24, 31, 52, 0.85);
+      --border: rgba(148, 163, 214, 0.16);
+      --border-hi: rgba(255, 110, 120, 0.45);
+      --text: #f3f6fc;
+      --muted: #93a0be;
+
+      --coral: #ff4d6d;
+      --amber: #f59e0b;
+      --cyan: #22d3ee;
+      --violet: #a78bfa;
+      --emerald: #10b981;
+      --rose: #fb7185;
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(900px 520px at 8% -10%, rgba(255, 77, 109, 0.22), transparent 60%),
+        radial-gradient(780px 460px at 92% 4%, rgba(34, 211, 238, 0.18), transparent 58%),
+        radial-gradient(700px 480px at 50% 108%, rgba(167, 139, 250, 0.18), transparent 62%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    /* Subtle 3D perspective grid floor */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(148, 163, 214, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 214, 0.04) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse at center, rgba(0,0,0,0.85), transparent 80%);
+      z-index: 0;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 14px 28px;
+      background: rgba(9, 12, 22, 0.78);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, #ff4d6d 0%, #ff8a3d 55%, #f59e0b 100%);
+      display: grid; place-items: center; font-size: 20px;
+      box-shadow:
+        0 8px 22px rgba(255, 77, 109, 0.45),
+        inset 0 2px 3px rgba(255, 255, 255, 0.35),
+        inset 0 -3px 6px rgba(130, 15, 35, 0.4);
+      transform: perspective(200px) rotateX(8deg) rotateY(-8deg);
+      transition: transform 0.25s ease;
+    }
+    .brand:hover .logo { transform: perspective(200px) rotateX(0deg) rotateY(0deg) scale(1.06); }
+    .brand h1 {
+      margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #fff 0%, #ffd5dc 55%, #a5f3fc 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .brand span { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+
+    nav {
+      display: flex; gap: 6px; flex-wrap: wrap;
+      background: rgba(18, 24, 42, 0.72);
+      padding: 5px; border-radius: 12px; border: 1px solid var(--border);
+    }
+    nav button {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+      transition: all .18s ease;
+    }
+    nav button:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+    nav button.active {
+      color: #fff;
+      background: linear-gradient(135deg, rgba(255, 77, 109, 0.9), rgba(245, 158, 11, 0.85));
+      box-shadow: 0 4px 14px rgba(255, 77, 109, 0.35), inset 0 1px 1px rgba(255,255,255,0.3);
+    }
+
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 28px 56px;
+      perspective: 1400px;
+    }
+
+    .tab { display: none; animation: fadeIn 0.25s ease; }
+    .tab.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Balanced 4-column KPI grid (no orphan row!) */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 1020px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .kpi-grid { grid-template-columns: 1fr; } }
+
+    /* 3D Glassmorphic Card */
+    .card {
+      position: relative;
+      background: linear-gradient(155deg, rgba(25, 32, 54, 0.84), rgba(13, 17, 30, 0.88));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      backdrop-filter: blur(14px);
+      box-shadow:
+        0 18px 38px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transform-style: preserve-3d;
+      transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+    .card.tilt:hover {
+      border-color: rgba(165, 195, 255, 0.32);
+      box-shadow:
+        0 26px 48px rgba(0, 0, 0, 0.52),
+        0 0 24px rgba(34, 211, 238, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .card-accent {
+      position: absolute; top: 0; left: 18px; right: 18px; height: 2px; border-radius: 999px;
+      opacity: 0.9;
+    }
+
+    .kpi-label {
+      font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+      color: var(--muted); font-weight: 700; display: flex; justify-content: space-between; align-items: center;
+    }
+    .kpi-val {
+      font-size: 27px; font-weight: 800; margin-top: 8px; letter-spacing: -0.02em;
+      transform: translateZ(16px);
+    }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-bottom: 18px; }
+    .grid-3 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-bottom: 18px; }
+    @media (max-width: 940px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    h2 {
+      font-size: 14.5px; margin: 0 0 14px; font-weight: 700; letter-spacing: -0.01em;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+
+    /* 3D layered spend bars */
+    .bar-row { margin-bottom: 14px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px; }
+    .bar-track {
+      height: 11px; background: rgba(8, 11, 20, 0.85); border-radius: 999px;
+      overflow: hidden; border: 1px solid rgba(255,255,255,0.06);
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);
+    }
+    .bar-fill {
+      height: 100%; border-radius: 999px;
+      box-shadow: 0 0 14px rgba(255, 77, 109, 0.35), inset 0 1px 1px rgba(255,255,255,0.35);
+      transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .donut-wrap {
+      display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+    }
+    .donut-legend { display: grid; gap: 8px; font-size: 12.5px; flex: 1; min-width: 150px; }
+    .legend-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; margin-right: 7px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid rgba(148, 163, 214, 0.12); }
+    th { color: var(--muted); font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+    tr:hover td { background: rgba(255, 255, 255, 0.025); }
+    tr:last-child td { border-bottom: none; }
+
+    .badge {
+      display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .b-green { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.28); }
+    .b-red { background: rgba(255, 77, 109, 0.16); color: #ff8599; border: 1px solid rgba(255,77,109,0.3); }
+    .b-amber { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
+    .b-cyan { background: rgba(34, 211, 238, 0.14); color: #67e8f9; border: 1px solid rgba(34,211,238,0.28); }
+    .b-violet { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.3); }
+
+    .btn {
+      background: linear-gradient(135deg, #ff4d6d, #ff8a3d);
+      color: #fff; border: none; border-radius: 10px;
+      padding: 8px 15px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 6px 18px rgba(255, 77, 109, 0.35), inset 0 1px 1px rgba(255,255,255,0.3);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .btn-ghost {
+      background: rgba(30, 39, 64, 0.8); color: var(--text);
+      border: 1px solid var(--border); box-shadow: none;
+    }
+    .btn-ghost:hover { border-color: rgba(148,163,214,0.4); }
+
+    input, select, textarea {
+      background: rgba(10, 14, 25, 0.85); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 9px 11px; font-size: 13px; width: 100%;
+      outline: none; transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
+    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
+
+    pre {
+      background: rgba(6, 9, 16, 0.92); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; overflow: auto; font-size: 12px; max-height: 300px; margin: 12px 0 0;
+      color: #dbeafe;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .subtle { font-size: 12px; color: var(--muted); }
+    .pill-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .stat-pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px;
+      background: rgba(15, 21, 38, 0.9); border: 1px solid var(--border);
+    }
+    .footer-note {
+      margin-top: 22px; text-align: center; font-size: 11.5px; color: var(--muted); opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">🍅</div>
+      <div>
+        <h1>Tomato AI Platform</h1>
+        <span><span class="live-dot"></span> Live Data Plane · Control Plane · Observability (Zero Mock Metrics)</span>
+      </div>
+    </div>
+    <nav id="tabs">
+      <button class="active" data-tab="overview">Overview</button>
+      <button data-tab="teams">Teams &amp; Keys</button>
+      <button data-tab="prompts">Prompts &amp; Evals</button>
+      <button data-tab="traces">Traces</button>
+      <button data-tab="playground">Playground &amp; Chaos</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="tab active">
+      <div class="kpi-grid" id="kpis"></div>
+
+      <div class="card tilt" id="insights-card" style="margin-bottom:20px;">
+        <div class="card-accent" style="background:linear-gradient(90deg,#10b981,#22d3ee,#ffd166)"></div>
+        <h2>
+          <span>💰 Live Savings &amp; Anomaly Alerts</span>
+          <span class="badge b-green" id="savings-badge">Calculating...</span>
+        </h2>
+        <div class="pill-row" id="insights-body"></div>
+        <div id="alerts-body" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card tilt">
+          <div class="card-accent" style="background:linear-gradient(90deg,#ff4d6d,#f59e0b,#22d3ee)"></div>
+          <h2>
+            <span>Spend by Team (₹)</span>
+            <span class="subtle">Live from trace store</span>
+          </h2>
+          <div id="spend-bars"></div>
+        </div>
+
+        <div class="card tilt">
+          <div class="card-accent" style="background:linear-gradient(90deg,#22d3ee,#a78bfa)"></div>
+          <h2>
+            <span>Request Mix (Real Telemetry)</span>
+            <span class="subtle" id="mix-total">0 reqs</span>
+          </h2>
+          <div class="donut-wrap" id="mix-donut"></div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card tilt">
+          <div class="card-accent" style="background:linear-gradient(90deg,#10b981,#22d3ee)"></div>
+          <h2>
+            <span>Provider Circuit Breakers</span>
+            <button class="btn btn-ghost" style="padding:5px 11px;font-size:11.5px" onclick="resetBreakers()">Reset Breakers</button>
+          </h2>
+          <div id="cb-status"></div>
+        </div>
+
+        <div class="card tilt">
+          <div class="card-accent" style="background:linear-gradient(90deg,#a78bfa,#ff4d6d)"></div>
+          <h2>Semantic Cache &amp; Async Trace Queue</h2>
+          <div class="pill-row" id="infra-stats"></div>
+        </div>
+      </div>
+
+      <div class="footer-note">
+        Every metric on this dashboard is queried live from <span class="mono">/api/metrics</span> · <span class="mono">/api/traces</span> · <span class="mono">/api/teams</span> · <span class="mono">/api/prompts</span>.
+      </div>
+    </section>
+
+    <!-- TEAMS -->
+    <section id="tab-teams" class="tab">
+      <div class="card" style="margin-bottom:18px;">
+        <div class="card-accent" style="background:linear-gradient(90deg,#22d3ee,#10b981)"></div>
+        <h2>Create Product Team &amp; Virtual API Key</h2>
+        <div class="form-row">
+          <input id="t-name" placeholder="Team Name (e.g. Delivery ETA)" />
+          <select id="t-policy">
+            <option value="cheapest">cheapest</option>
+            <option value="fastest">fastest</option>
+            <option value="best_quality">best_quality</option>
+            <option value="auto">auto (complexity)</option>
+          </select>
+          <input id="t-rpm" type="number" value="120" placeholder="RPM limit" />
+          <input id="t-budget" type="number" value="2000" placeholder="Budget (₹)" />
+          <input id="t-blocked" placeholder="Blocked topics (comma sep)" />
+        </div>
+        <button class="btn" onclick="createTeam()">Create Team</button>
+        <div id="new-key-out" style="margin-top:10px;font-size:12.5px;"></div>
+      </div>
+      <div class="card">
+        <h2>Active Teams</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Team</th><th>Policy</th><th>RPM</th><th>Spend / Budget (₹)</th><th>Blocked Topics</th><th>Key Prefix</th></tr></thead>
+            <tbody id="teams-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROMPTS & EVALS -->
+    <section id="tab-prompts" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-accent" style="background:linear-gradient(90deg,#a78bfa,#22d3ee)"></div>
+          <h2>Prompt Registry (Zero-Deploy Promotion)</h2>
+          <div id="prompts-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-accent" style="background:linear-gradient(90deg,#ff4d6d,#f59e0b)"></div>
+          <h2>Run Comparison Eval (v1 vs v2 × 2 Models)</h2>
+          <p class="subtle" style="margin-top:0">Evaluates all versions of <span class="mono">refund_triage</span> on the Golden Refund dataset across <span class="mono">gpt-4o-mini</span> and <span class="mono">gemini-2.5-flash</span>.</p>
+          <button class="btn" onclick="runEval()">Run Eval Comparison</button>
+          <div id="eval-out" style="margin-top:14px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRACES -->
+    <section id="tab-traces" class="tab">
+      <div class="card">
+        <div class="card-accent" style="background:linear-gradient(90deg,#22d3ee,#ff4d6d)"></div>
+        <h2>
+          <span>Recent PII-Scrubbed Traces</span>
+          <button class="btn btn-ghost" style="padding:5px 12px;font-size:12px" onclick="loadTraces()">Refresh</button>
+        </h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr><th>Request ID</th><th>Team</th><th>Provider / Model</th><th>Policy</th><th>Tokens</th><th>₹</th><th>Latency</th><th>Flags</th><th>Status</th></tr>
+            </thead>
+            <tbody id="traces-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAYGROUND -->
+    <section id="tab-playground" class="tab">
+      <div class="card">
+        <div class="card-accent" style="background:linear-gradient(90deg,#ff4d6d,#a78bfa,#22d3ee)"></div>
+        <h2>Gateway Playground &amp; Chaos Tester</h2>
+        <div class="form-row">
+          <input id="pg-key" value="tm_demo_support_key_001" placeholder="Bearer API Key" />
+          <select id="pg-model">
+            <option value="auto">auto (route by team policy)</option>
+            <option value="gpt-4o-mini">gpt-4o-mini</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="claude-3-5-sonnet">claude-3-5-sonnet</option>
+            <option value="llama-3.3-70b">llama-3.3-70b</option>
+          </select>
+          <select id="pg-chaos">
+            <option value="">No chaos header</option>
+            <option value="fail-provider=groq">X-Tomato-Chaos: fail-provider=groq</option>
+            <option value="fail-provider=gemini">X-Tomato-Chaos: fail-provider=gemini</option>
+            <option value="fail-provider=openai">X-Tomato-Chaos: fail-provider=openai</option>
+            <option value="fail-provider=anthropic">X-Tomato-Chaos: fail-provider=anthropic</option>
+          </select>
+        </div>
+        <textarea id="pg-msg" rows="3">Order ORD-1001 arrived cold and crushed. My phone is 9876543210 and email is aarav@example.com. Can I get a refund?</textarea>
+        <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn" onclick="sendPlayground()">Send POST /v1/chat/completions</button>
+          <button class="btn btn-ghost" onclick="setHindiSample()">Try Hindi PII Sample</button>
+          <button class="btn btn-ghost" onclick="setBadJsonSample()">Try JSON Schema Repair</button>
+        </div>
+        <pre id="pg-out">Response and X-Tomato-* headers will appear here...</pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Subtle 3D tilt interaction for overview cards
+    function attachTilt() {
+      document.querySelectorAll('.card.tilt').forEach(card => {
+        if (card.dataset.tiltBound) return;
+        card.dataset.tiltBound = '1';
+        card.addEventListener('mousemove', (e) => {
+          const r = card.getBoundingClientRect();
+          const x = (e.clientX - r.left) / r.width - 0.5;
+          const y = (e.clientY - r.top) / r.height - 0.5;
+          card.style.transform = `rotateX(${(-y * 5).toFixed(2)}deg) rotateY(${(x * 5).toFixed(2)}deg) translateY(-2px)`;
+        });
+        card.addEventListener('mouseleave', () => {
+          card.style.transform = 'rotateX(0deg) rotateY(0deg) translateY(0)';
+        });
+      });
+    }
+
+    const tabs = document.querySelectorAll('#tabs button');
+    tabs.forEach(btn => btn.onclick = () => {
+      tabs.forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      refreshAll();
+    });
+
+    const BAR_GRADIENTS = [
+      'linear-gradient(90deg, #ff4d6d, #f59e0b)',
+      'linear-gradient(90deg, #22d3ee, #3b82f6)',
+      'linear-gradient(90deg, #a78bfa, #ec4899)',
+      'linear-gradient(90deg, #10b981, #22d3ee)',
+    ];
+
+    function buildDonutSvg(segments, total) {
+      const r = 46;
+      const c = 2 * Math.PI * r;
+      let offset = 0;
+      const safeTotal = Math.max(1, total);
+      const circles = segments.map(s => {
+        const len = (s.value / safeTotal) * c;
+        const svg = `<circle cx="62" cy="62" r="${r}" fill="none" stroke="${s.color}" stroke-width="14"
+          stroke-dasharray="${len.toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"
+          stroke-linecap="butt" transform="rotate(-90 62 62)" />`;
+        offset += len;
+        return svg;
+      }).join('');
+      return `<svg width="124" height="124" viewBox="0 0 124 124" style="filter:drop-shadow(0 8px 18px rgba(0,0,0,0.45))">
+        <circle cx="62" cy="62" r="${r}" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="14" />
+        ${total > 0 ? circles : ''}
+        <text x="62" y="59" text-anchor="middle" fill="#f3f6fc" font-size="18" font-weight="800">${total}</text>
+        <text x="62" y="75" text-anchor="middle" fill="#93a0be" font-size="10">REQUESTS</text>
+      </svg>`;
+    }
+
+    async function loadOverview() {
+      const res = await fetch('/api/metrics');
+      const d = await res.json();
+      const s = d.summary;
+
+      // Exact 8 balanced cards (4x2 grid — zero orphan cards!)
+      const kpis = [
+        ['Total Requests', s.total_requests, 'async WAL trace store', 'linear-gradient(90deg,#22d3ee,#3b82f6)', '#67e8f9'],
+        ['p50 Latency', `${s.p50_latency_ms} ms`, 'median end-to-end', 'linear-gradient(90deg,#10b981,#22d3ee)', '#34d399'],
+        ['p95 Latency', `${s.p95_latency_ms} ms`, `GW overhead p95: ${s.p95_gateway_overhead_ms} ms`, 'linear-gradient(90deg,#a78bfa,#22d3ee)', '#c4b5fd'],
+        ['Error Rate', `${s.error_rate_pct}%`, '4xx / 5xx combined', 'linear-gradient(90deg,#ff4d6d,#fb7185)', s.error_rate_pct > 0 ? '#ff8599' : '#34d399'],
+        ['Cache Hit Rate', `${s.cache_hit_rate_pct}%`, `${d.cache.totalEntries} entries stored`, 'linear-gradient(90deg,#10b981,#a78bfa)', '#34d399'],
+        ['Fallbacks', s.fallback_count, 'auto-recovered routes', 'linear-gradient(90deg,#f59e0b,#ff4d6d)', '#fbbf24'],
+        ['PII Redacted', s.pii_redactions, 'pre-provider & pre-log', 'linear-gradient(90deg,#38bdf8,#a78bfa)', '#7dd3fc'],
+        ['Total Spend', `₹${s.total_spend_inr.toFixed(4)}`, 'real INR accounted', 'linear-gradient(90deg,#ff4d6d,#f59e0b)', '#ffd166'],
+      ];
+
+      document.getElementById('kpis').innerHTML = kpis.map(([l, v, sub, grad, color]) => `
+        <div class="card tilt">
+          <div class="card-accent" style="background:${grad}"></div>
+          <div class="kpi-label">${l}</div>
+          <div class="kpi-val" style="color:${color}">${v}</div>
+          <div class="kpi-sub">${sub}</div>
+        </div>
+      `).join('');
+
+      const maxSpend = Math.max(0.0001, ...d.spend_by_team.map(t => Number(t.spend_inr || 0)));
+      document.getElementById('spend-bars').innerHTML = d.spend_by_team.map((t, i) => `
+        <div class="bar-row">
+          <div class="bar-head">
+            <span><strong>${t.team_name}</strong> <span class="subtle">(${t.requests} reqs)</span></span>
+            <span class="mono" style="color:#ffd166">₹${Number(t.spend_inr).toFixed(4)}</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${Math.max(4, (t.spend_inr / maxSpend) * 100)}%;background:${BAR_GRADIENTS[i % BAR_GRADIENTS.length]}"></div>
+          </div>
+        </div>
+      `).join('') || '<div class="subtle">No spend recorded yet.</div>';
+
+      // Live Telemetry Donut
+      const cacheHits = d.spend_by_team.reduce((a, t) => a + Number(t.cache_hits || 0), 0);
+      const fallbacks = Number(s.fallback_count || 0);
+      const errors = Math.round((s.error_rate_pct / 100) * s.total_requests);
+      const normal = Math.max(0, s.total_requests - cacheHits - fallbacks - errors);
+      const segments = [
+        { label: 'Direct OK', value: normal, color: '#22d3ee' },
+        { label: 'Cache Hit', value: cacheHits, color: '#10b981' },
+        { label: 'Fallback', value: fallbacks, color: '#f59e0b' },
+        { label: 'Errors', value: errors, color: '#ff4d6d' },
+      ];
+      document.getElementById('mix-total').textContent = `${s.total_requests} total`;
+      document.getElementById('mix-donut').innerHTML = `
+        ${buildDonutSvg(segments, s.total_requests)}
+        <div class="donut-legend">
+          ${segments.map(seg => `
+            <div class="legend-item">
+              <span><span class="dot" style="background:${seg.color}"></span>${seg.label}</span>
+              <strong class="mono">${seg.value}</strong>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      // Circuit Breakers
+      const cbKeys = Object.keys(d.circuit_breakers);
+      document.getElementById('cb-status').innerHTML = cbKeys.length
+        ? cbKeys.map(k => {
+            const b = d.circuit_breakers[k];
+            const cls = b.state === 'CLOSED' ? 'b-green' : b.state === 'HALF_OPEN' ? 'b-amber' : 'b-red';
+            return `<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(148,163,214,0.12);">
+              <strong class="mono">${k}</strong>
+              <span><span class="badge ${cls}">${b.state}</span> <span class="subtle" style="margin-left:8px">${b.successes} ok / ${b.totalFailures} fail</span></span>
+            </div>`;
+          }).join('')
+        : '<div class="subtle">All providers healthy — zero failures recorded in this session.</div>';
+
+      // Cache & Queue pills
+      document.getElementById('infra-stats').innerHTML = [
+        `τ threshold: <strong>${d.cache.defaultThreshold}</strong>`,
+        `Lookups: <strong>${d.cache.lookups}</strong>`,
+        `Hits: <strong style="color:#34d399">${d.cache.hits}</strong>`,
+        `Entity rejects: <strong style="color:#fbbf24">${d.cache.entityRejects}</strong>`,
+        `Queue depth: <strong>${d.trace_pipeline.queueDepth}</strong>`,
+        `Written: <strong style="color:#67e8f9">${d.trace_pipeline.written}</strong>`,
+        `Dropped: <strong style="color:${d.trace_pipeline.dropped > 0 ? '#ff8599' : '#34d399'}">${d.trace_pipeline.dropped}</strong>`,
+      ].map(html => `<div class="stat-pill">${html}</div>`).join('');
+
+      attachTilt();
+      loadInsights();
+    }
+
+    async function loadInsights() {
+      const res = await fetch('/api/insights');
+      const d = await res.json();
+      document.getElementById('savings-badge').textContent = `${d.total_savings_pct}% saved vs all-premium`;
+      document.getElementById('insights-body').innerHTML = [
+        `Actual Spend: <strong class="mono" style="color:#ffd166">₹${d.actual_spend_inr.toFixed(4)}</strong>`,
+        `If All Claude 3.5 Sonnet: <strong class="mono">₹${d.baseline_all_premium_inr.toFixed(4)}</strong>`,
+        `Saved by Policy Routing: <strong class="mono" style="color:#34d399">₹${d.routing_savings_inr.toFixed(4)}</strong>`,
+        `Saved by Semantic Cache: <strong class="mono" style="color:#67e8f9">₹${d.cache_savings_inr.toFixed(4)}</strong>`,
+        `Prometheus: <a href="/metrics" target="_blank" style="color:#c4b5fd;text-decoration:none" class="mono">/metrics ↗</a>`,
+      ].map(h => `<div class="stat-pill">${h}</div>`).join('');
+
+      document.getElementById('alerts-body').innerHTML = d.alerts.length
+        ? d.alerts.map(a => `<div style="margin-top:6px;font-size:12.5px;"><span class="badge ${a.severity === 'critical' ? 'b-red' : 'b-amber'}">${a.severity.toUpperCase()}</span> ${a.message}</div>`).join('')
+        : '<div class="subtle">✅ Zero active budget or circuit-breaker anomalies detected.</div>';
+    }
+
+    async function loadTeams() {
+      const res = await fetch('/api/teams');
+      const d = await res.json();
+      document.getElementById('teams-tbody').innerHTML = d.teams.map(t => `
+        <tr>
+          <td><strong>${t.name}</strong><br/><span class="mono subtle">${t.id}</span></td>
+          <td><span class="badge b-cyan">${t.policy}</span></td>
+          <td class="mono">${t.rpm}</td>
+          <td class="mono" style="color:#ffd166">₹${Number(t.spend_inr).toFixed(4)} / ₹${Number(t.budget_inr).toFixed(2)}</td>
+          <td class="subtle">${(t.blocked_topics || []).join(', ') || '—'}</td>
+          <td class="mono">${t.keys?.[0]?.key_prefix || '—'}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function createTeam() {
+      const payload = {
+        name: document.getElementById('t-name').value || 'New Product Team',
+        policy: document.getElementById('t-policy').value,
+        rpm: Number(document.getElementById('t-rpm').value || 120),
+        budget_inr: Number(document.getElementById('t-budget').value || 1000),
+        blocked_topics: document.getElementById('t-blocked').value.split(',').map(s => s.trim()).filter(Boolean),
+      };
+      const res = await fetch('/api/teams', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(payload) });
+      const d = await res.json();
+      document.getElementById('new-key-out').innerHTML = `Created! Virtual API Key: <span class="mono" style="color:#34d399">${d.api_key}</span>`;
+      loadTeams();
+    }
+
+    async function loadPrompts() {
+      const [pRes, rRes] = await Promise.all([fetch('/api/prompts'), fetch('/api/evals/runs')]);
+      const pData = await pRes.json();
+      document.getElementById('prompts-list').innerHTML = pData.prompts.map(p => `
+        <div style="border:1px solid var(--border);border-radius:12px;padding:13px;margin-bottom:10px;background:rgba(12,16,29,0.75)">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span><strong>${p.name}</strong> <span class="badge b-violet">v${p.version}</span> ${p.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</span>
+            ${!p.is_promoted ? `<button class="btn btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="promotePrompt('${p.id}')">Promote</button>` : ''}
+          </div>
+          <div class="subtle" style="margin-top:7px;">${p.template}</div>
+        </div>
+      `).join('');
+
+      const rData = await rRes.json();
+      if (rData.runs.length > 0) renderEvalMatrix(rData.runs[0].summary.matrix);
+    }
+
+    async function promotePrompt(id) {
+      await fetch(`/api/prompts/${id}/promote`, { method: 'POST' });
+      loadPrompts();
+    }
+
+    async function runEval() {
+      document.getElementById('eval-out').innerHTML = '<div class="subtle">Running comparison eval across models...</div>';
+      const res = await fetch('/api/evals/run', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({}) });
+      const d = await res.json();
+      renderEvalMatrix(d.matrix);
+    }
+
+    function renderEvalMatrix(matrix) {
+      document.getElementById('eval-out').innerHTML = `
+        <table>
+          <thead><tr><th>Version</th><th>Model</th><th>Accuracy</th><th>Latency</th><th>Cost (₹)</th></tr></thead>
+          <tbody>
+            ${matrix.map(m => `<tr>
+              <td>v${m.prompt_version} ${m.is_promoted ? '<span class="badge b-green">LIVE</span>' : ''}</td>
+              <td class="mono">${m.model}</td>
+              <td><span class="badge ${m.accuracy_pct >= 80 ? 'b-green' : 'b-amber'}">${m.accuracy_pct}%</span></td>
+              <td class="mono">${m.avg_latency_ms} ms</td>
+              <td class="mono" style="color:#ffd166">₹${m.total_cost_inr}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function loadTraces() {
+      const res = await fetch('/api/traces?limit=40');
+      const d = await res.json();
+      document.getElementById('traces-tbody').innerHTML = d.traces.map(t => {
+        const flags = [];
+        if (t.cache_hit) flags.push('<span class="badge b-green">CACHE</span>');
+        if (t.fallback_used) flags.push(`<span class="badge b-amber">FB:${t.fallback_from || '?'}</span>`);
+        if (t.pii_redacted_count > 0) flags.push(`<span class="badge b-cyan">PII:${t.pii_redacted_count}</span>`);
+        if (t.guardrail_blocked) flags.push('<span class="badge b-red">BLOCKED</span>');
+        if (t.schema_repaired) flags.push('<span class="badge b-violet">REPAIRED</span>');
+        return `<tr>
+          <td class="mono">${t.request_id}</td>
+          <td>${t.team_name || t.team_id}</td>
+          <td class="mono">${t.provider || '—'} / ${t.model_served || '—'}</td>
+          <td><span class="badge b-violet">${t.route_policy || '—'}</span></td>
+          <td class="mono">${t.total_tokens}</td>
+          <td class="mono" style="color:#ffd166">₹${Number(t.cost_inr).toFixed(5)}</td>
+          <td class="mono">${Number(t.latency_ms).toFixed(1)} ms</td>
+          <td>${flags.join(' ') || '—'}</td>
+          <td><span class="badge ${t.status_code < 400 ? 'b-green' : 'b-red'}">${t.status_code}</span></td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function resetBreakers() {
+      await fetch('/api/circuit-breakers/reset', { method: 'POST' });
+      loadOverview();
+    }
+
+    function setHindiSample() {
+      document.getElementById('pg-msg').value = 'मेरा फ़ोन नंबर ९८७६५४३२१० है और आधार नंबर 2345 6789 0123 है। मेरा ऑर्डर ORD-1003 लेट आया, रिफंड चाहिए।';
+    }
+
+    function setBadJsonSample() {
+      document.getElementById('pg-msg').value = 'simulate_bad_json refund for pizza ₹499 damaged box';
+    }
+
+    async function sendPlayground() {
+      const headers = {
+        'content-type': 'application/json',
+        'authorization': 'Bearer ' + document.getElementById('pg-key').value.trim(),
+      };
+      const chaos = document.getElementById('pg-chaos').value;
+      if (chaos) headers['x-tomato-chaos'] = chaos;
+
+      const msg = document.getElementById('pg-msg').value;
+      const payload = {
+        model: document.getElementById('pg-model').value,
+        messages: [{ role: 'user', content: msg }],
+      };
+      if (msg.includes('simulate_bad_json')) {
+        payload.response_format = {
+          type: 'json_schema',
+          json_schema: {
+            name: 'refund_decision',
+            schema: {
+              type: 'object',
+              required: ['decision', 'reason', 'refund_inr'],
+              properties: {
+                decision: { type: 'string', enum: ['approve', 'deny', 'escalate'] },
+                reason: { type: 'string' },
+                refund_inr: { type: 'number', minimum: 0 },
+              },
+            },
+          },
+        };
+      }
+
+      const res = await fetch('/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload) });
+      const hdrs = {};
+      for (const [k, v] of res.headers.entries()) {
+        if (k.startsWith('x-tomato-') || k.startsWith('x-ratelimit-')) hdrs[k] = v;
+      }
+      const body = await res.json();
+      document.getElementById('pg-out').textContent = JSON.stringify({ status: res.status, headers: hdrs, body }, null, 2);
+      loadOverview();
+    }
+
+    function refreshAll() {
+      loadOverview();
+      loadTeams();
+      loadPrompts();
+      loadTraces();
+    }
+    refreshAll();
+  </script>
+</body>
+</html>

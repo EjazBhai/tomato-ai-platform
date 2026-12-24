@@ -1,0 +1,30 @@
+{
+  "name": "tomato-ai-platform",
+  "version": "1.0.0",
+  "description": "Tomato AI Platform — OpenAI-compatible LLM Gateway, Control Plane, Semantic Cache, Guardrails, Prompt Registry, Evals, Async Trace Pipeline, Refund Agent & MCP Server",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "start:gateway": "node src/gateway-service.js",
+    "start:control": "node src/control-plane-service.js",
+    "start:trace-worker": "node src/trace-worker-service.js",
+    "start:mcp": "node services/mcp-server/index.js",
+    "demo:agent": "node services/refund-agent/index.js",
+    "eval:run": "node services/eval-runner/index.js",
+    "loadtest": "node scripts/loadtest.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "llm-gateway",
+    "openai-compatible",
+    "semantic-cache",
+    "guardrails",
+    "circuit-breaker",
+    "mcp",
+    "observability"
+  ],
+  "license": "MIT"
+}

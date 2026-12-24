@@ -1,0 +1,51 @@
+name: Tomato AI Platform CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run full 20,000+ automated test suite
+        run: npm test
+        env:
+          FORCE_SIMULATED_PROVIDERS: "true"
+
+      - name: Run 50-concurrent SSE load test SLA gate (< 50ms p95 overhead)
+        run: |
+          node src/server.js &
+          SERVER_PID=$!
+          sleep 2
+          node scripts/loadtest.js http://127.0.0.1:3000
+          kill $SERVER_PID
+        env:
+          PORT: "3000"
+          FORCE_SIMULATED_PROVIDERS: "true"
+          ENABLE_EVAL_HOOKS: "true"
+
+      - name: Build production Docker image
+        run: docker build -t tomato-ai-platform:ci .
+
+  staging-smoke-test:
+    needs: test-and-benchmark
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && vars.STAGING_URL != ''
+    steps:
+      - name: Verify live readiness probe
+        run: curl -sf "${{ vars.STAGING_URL }}/health/ready"
+
+      - name: Verify eval hooks contract
+        run: curl -sf "${{ vars.STAGING_URL }}/api/eval/providers"
+
+      - name: Verify Prometheus metrics endpoint
+        run: curl -sf "${{ vars.STAGING_URL }}/metrics" | grep tomato_requests_total
