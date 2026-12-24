@@ -56,7 +56,7 @@ export function renderPromptTemplate(template, vars = {}) {
   );
 }
 
-export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tracePipeline }) {
+export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tracePipeline, redisClient = null }) {
   return async function handleControlPlane(req, res, url, body) {
     const pathname = url.pathname;
     const method = req.method;
@@ -110,6 +110,64 @@ export function createControlPlaneRouter({ db, circuitBreaker, semanticCache, tr
       } catch (err) {
         return sendJson(res, 503, { status: 'not_ready', db: 'error', error: err.message });
       }
+    }
+
+    if (pathname === '/health/deep' && method === 'GET') {
+      const checks = {};
+      const dbStart = performance.now();
+      try {
+        db.prepare('SELECT 1 AS ok').get();
+        const teamCount = db.prepare('SELECT COUNT(*) AS c FROM teams').get().c;
+        checks.database = { status: 'pass', latency_ms: Number((performance.now() - dbStart).toFixed(2)), teams: teamCount };
+      } catch (err) {
+        checks.database = { status: 'fail', error: err.message };
+      }
+
+      if (redisClient?.enabled) {
+        const rStart = performance.now();
+        const ok = await redisClient.ping();
+        checks.redis = { status: ok ? 'pass' : 'fail', latency_ms: Number((performance.now() - rStart).toFixed(2)) };
+      } else {
+        checks.redis = { status: 'skip', mode: 'in-memory-fallback' };
+      }
+
+      const mem = process.memoryUsage();
+      const heapRatio = mem.heapUsed / Math.max(1, mem.heapTotal);
+      checks.memory = {
+        status: heapRatio < 0.92 ? 'pass' : 'warn',
+        rss_mb: Number((mem.rss / 1024 / 1024).toFixed(1)),
+        heap_used_mb: Number((mem.heapUsed / 1024 / 1024).toFixed(1)),
+      };
+
+      const qStats = tracePipeline.getStats();
+      checks.trace_pipeline = { status: qStats.dropped === 0 ? 'pass' : 'warn', ...qStats };
+
+      const cbs = circuitBreaker.getStatus();
+      const openBreakers = Object.entries(cbs).filter(([, v]) => v.state === 'OPEN').map(([k]) => k);
+      checks.circuit_breakers = { status: openBreakers.length === 0 ? 'pass' : 'warn', open: openBreakers };
+
+      const allPass = checks.database.status === 'pass' && (checks.redis.status !== 'fail');
+      return sendJson(res, allPass ? 200 : 503, {
+        status: allPass ? 'healthy' : 'degraded',
+        uptime_sec: Math.round(process.uptime()),
+        node_env: config.nodeEnv,
+        checks,
+      });
+    }
+
+    if (pathname === '/api/backup' && method === 'POST') {
+      const counts = {
+        teams: db.prepare('SELECT COUNT(*) AS c FROM teams').get().c,
+        prompts: db.prepare('SELECT COUNT(*) AS c FROM prompts').get().c,
+        eval_runs: db.prepare('SELECT COUNT(*) AS c FROM eval_runs').get().c,
+        traces: db.prepare('SELECT COUNT(*) AS c FROM traces').get().c,
+      };
+      return sendJson(res, 200, {
+        exported_at: new Date().toISOString(),
+        counts,
+        teams: listTeams(db),
+        prompts: db.prepare('SELECT * FROM prompts').all(),
+      });
     }
 
     if (pathname === '/health' && method === 'GET') {

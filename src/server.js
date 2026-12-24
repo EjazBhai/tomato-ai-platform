@@ -45,7 +45,7 @@ export function createApp({ dbPath } = {}) {
     cooldownMs: config.cbCooldownMs,
   });
   const semanticCache = new SemanticCache();
-  const tracePipeline = new AsyncTracePipeline(db);
+  const tracePipeline = new AsyncTracePipeline(db, { redisClient });
   tracePipeline.start();
 
   const handleChatCompletions = createGatewayHandler({
@@ -60,6 +60,7 @@ export function createApp({ dbPath } = {}) {
     circuitBreaker,
     semanticCache,
     tracePipeline,
+    redisClient,
   });
 
   const publicDir = path.join(ROOT_DIR, 'public');

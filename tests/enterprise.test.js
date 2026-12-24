@@ -3,6 +3,33 @@ process.env.FORCE_SIMULATED_PROVIDERS = 'true';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRedisUrl, encodeRespCommand, MinimalRedisClient, verifyAdminAuth } from '../src/distributed-store.js';
+import { createApp } from '../src/server.js';
+
+test('Enterprise: GET /health/deep returns structured DB, memory, trace, and CB checks', async () => {
+  const prev = process.env.ADMIN_API_KEY;
+  process.env.ADMIN_API_KEY = 'deep-health-admin-key';
+  const app = createApp({ dbPath: ':memory:' });
+  await new Promise((r) => app.server.listen(0, r));
+  const url = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const h = await fetch(`${url}/health/deep`);
+    assert.equal(h.status, 200);
+    const body = await h.json();
+    assert.equal(body.status, 'healthy');
+    assert.equal(body.checks.database.status, 'pass');
+    assert.equal(body.checks.memory.status, 'pass');
+    assert.equal(body.checks.trace_pipeline.status, 'pass');
+
+    const b = await fetch(`${url}/api/backup`, { method: 'POST', headers: { 'x-admin-key': 'deep-health-admin-key' } });
+    assert.equal(b.status, 200);
+    const bd = await b.json();
+    assert.ok(bd.counts.teams >= 1);
+  } finally {
+    await app.stop();
+    if (prev === undefined) delete process.env.ADMIN_API_KEY;
+    else process.env.ADMIN_API_KEY = prev;
+  }
+});
 
 test('Enterprise: parseRedisUrl handles auth, port, and db index', () => {
   const cfg = parseRedisUrl('redis://:secret@redis.internal:6380/2');

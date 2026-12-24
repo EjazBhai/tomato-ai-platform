@@ -97,6 +97,14 @@ export class MinimalRedisClient {
     }
     return count;
   }
+
+  async xadd(streamKey, fieldsObj, maxLen = 10000) {
+    const args = ['XADD', streamKey, 'MAXLEN', '~', String(maxLen), '*'];
+    for (const [k, v] of Object.entries(fieldsObj)) {
+      args.push(String(k), typeof v === 'string' ? v : JSON.stringify(v));
+    }
+    return this.send(args);
+  }
 }
 
 /**

@@ -282,6 +282,19 @@
   <main>
     <!-- OVERVIEW -->
     <section id="tab-overview" class="tab active">
+      <div class="card tilt" style="margin-bottom:20px;padding:14px 18px;">
+        <div class="card-accent" style="background:linear-gradient(90deg,#ff4d6d,#22d3ee,#a78bfa,#10b981)"></div>
+        <h2>
+          <span>🌐 Live 3D Gateway Topology</span>
+          <span style="display:flex;gap:8px;align-items:center;">
+            <span class="badge b-cyan" id="health-pill">Checking health...</span>
+            <button class="btn btn-ghost" style="padding:4px 10px;font-size:11.5px;" onclick="loadDeepHealth()">Run Deep Health</button>
+          </span>
+        </h2>
+        <canvas id="topo3d" width="1200" height="200" style="width:100%;height:190px;display:block;border-radius:12px;background:rgba(5,7,13,0.72);border:1px solid rgba(148,163,214,0.12);cursor:grab;"></canvas>
+        <div class="pill-row" id="deep-health-pills" style="margin-top:10px;"></div>
+      </div>
+
       <div class="kpi-grid" id="kpis"></div>
 
       <div class="card tilt" id="insights-card" style="margin-bottom:20px;">
@@ -800,10 +813,113 @@
 
     function refreshAll() {
       loadOverview();
+      loadDeepHealth();
       loadTeams();
       loadPrompts();
       loadTraces();
     }
+
+    async function loadDeepHealth() {
+      try {
+        const res = await fetch('/health/deep');
+        const d = await res.json();
+        const pill = document.getElementById('health-pill');
+        pill.textContent = d.status === 'healthy' ? '● ALL CHECKS PASS' : '▲ DEGRADED';
+        pill.className = 'badge ' + (d.status === 'healthy' ? 'b-green' : 'b-amber');
+        document.getElementById('deep-health-pills').innerHTML = Object.entries(d.checks || {}).map(([name, info]) => {
+          const col = info.status === 'pass' ? '#34d399' : info.status === 'skip' ? '#93a0be' : '#ff8599';
+          const detail = info.latency_ms !== undefined ? ` ${info.latency_ms}ms` : info.rss_mb !== undefined ? ` ${info.rss_mb}MB` : '';
+          return `<div class="stat-pill">${escapeHtml(name)}: <strong style="color:${col}">${escapeHtml(info.status.toUpperCase())}${escapeHtml(detail)}</strong></div>`;
+        }).join('');
+      } catch {
+        document.getElementById('health-pill').textContent = 'OFFLINE';
+      }
+    }
+
+    // Pure-Canvas Interactive 3D Gateway Topology (drag to rotate)
+    (function init3DTopology() {
+      const canvas = document.getElementById('topo3d');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let yaw = -0.25, pitch = 0.22, dragging = false, lastX = 0, lastY = 0, t = 0;
+
+      canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.style.cursor = 'grabbing'; });
+      window.addEventListener('pointerup', () => { dragging = false; canvas.style.cursor = 'grab'; });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        yaw += (e.clientX - lastX) * 0.008;
+        pitch = Math.max(-0.55, Math.min(0.55, pitch + (e.clientY - lastY) * 0.006));
+        lastX = e.clientX; lastY = e.clientY;
+      });
+
+      const nodes = [
+        { id: '40 Teams', x: -340, y: 0, z: 0, color: '#67e8f9' },
+        { id: 'Gateway :3000', x: -175, y: -15, z: 45, color: '#ff4d6d' },
+        { id: 'Guardrails', x: -20, y: -60, z: -30, color: '#a78bfa' },
+        { id: 'Sem. Cache', x: -20, y: 55, z: 35, color: '#10b981' },
+        { id: 'Router + CB', x: 140, y: -10, z: 20, color: '#f59e0b' },
+        { id: 'LLM Providers', x: 315, y: -35, z: -20, color: '#38bdf8' },
+        { id: 'Trace Queue', x: 240, y: 65, z: 65, color: '#fb7185' },
+      ];
+      const edges = [[0,1],[1,2],[1,3],[2,4],[3,4],[4,5],[1,6],[4,6]];
+
+      function proj(p) {
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const x1 = p.x * cy - p.z * sy;
+        const z1 = p.x * sy + p.z * cy;
+        const y2 = p.y * cp - z1 * sp;
+        const z2 = p.y * sp + z1 * cp + 520;
+        const s = 480 / Math.max(120, z2);
+        return { x: canvas.width / 2 + x1 * s, y: canvas.height / 2 + y2 * s, s, z: z2 };
+      }
+
+      function frame() {
+        t += 0.018;
+        if (!dragging) yaw += 0.0022;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const ps = nodes.map(proj);
+        edges.forEach(([a, b], idx) => {
+          const p1 = ps[a], p2 = ps[b];
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.strokeStyle = 'rgba(148,163,214,0.28)';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          // Animated request pulse along edge
+          const u = (t * 0.65 + idx * 0.19) % 1;
+          const px = p1.x + (p2.x - p1.x) * u;
+          const py = p1.y + (p2.y - p1.y) * u;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = nodes[b].color;
+          ctx.fill();
+        });
+
+        nodes.map((n, i) => ({ n, p: ps[i] })).sort((a, b) => b.p.z - a.p.z).forEach(({ n, p }) => {
+          const r = 13 * p.s;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
+          ctx.fillStyle = n.color + '26';
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = n.color;
+          ctx.fill();
+
+          ctx.font = `700 ${Math.max(10, Math.round(12 * p.s))}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#f3f6fc';
+          ctx.textAlign = 'center';
+          ctx.fillText(n.id, p.x, p.y + r + 15);
+        });
+        requestAnimationFrame(frame);
+      }
+      frame();
+    })();
     refreshAll();
   </script>
 </body>

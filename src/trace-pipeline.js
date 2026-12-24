@@ -9,14 +9,16 @@ import { redactPII } from './guardrails.js';
  * A background drainer flushes batches to SQLite WAL / Postgres without ever blocking client responses.
  */
 export class AsyncTracePipeline {
-  constructor(db, { flushIntervalMs = 150, maxBatchSize = 50, maxQueueSize = 10_000 } = {}) {
+  constructor(db, { flushIntervalMs = 150, maxBatchSize = 50, maxQueueSize = 10_000, redisClient = null } = {}) {
     this.db = db;
+    this.redis = redisClient;
     this.flushIntervalMs = flushIntervalMs;
     this.maxBatchSize = maxBatchSize;
     this.maxQueueSize = maxQueueSize;
     this.queue = [];
     this.dropped = 0;
     this.written = 0;
+    this.streamPublished = 0;
     this.timer = null;
 
     this.insertStmt = this.db.prepare(`
@@ -58,7 +60,7 @@ export class AsyncTracePipeline {
     const safePrompt = redactPII(String(event.prompt_preview || '').slice(0, 300)).text;
     const safeResponse = redactPII(String(event.response_preview || '').slice(0, 300)).text;
 
-    this.queue.push({
+    const record = {
       id: `tr_${crypto.randomBytes(8).toString('hex')}`,
       request_id: event.request_id || `req_${crypto.randomBytes(6).toString('hex')}`,
       team_id: event.team_id,
@@ -91,7 +93,15 @@ export class AsyncTracePipeline {
       tool_calls_count: Number(event.tool_calls_count || 0),
       usage_reconciled: Boolean(event.usage_reconciled),
       created_at: event.created_at || new Date().toISOString(),
-    });
+    };
+    this.queue.push(record);
+    // Optional non-blocking Redis Streams fan-out (when REDIS_URL is set)
+    if (this.redis?.enabled) {
+      this.redis
+        .xadd('tomato:traces', { request_id: record.request_id, team_id: record.team_id, payload: JSON.stringify(record) })
+        .then(() => { this.streamPublished += 1; })
+        .catch(() => { /* local WAL remains source of truth */ });
+    }
     return true;
   }
 
@@ -131,6 +141,8 @@ export class AsyncTracePipeline {
       queueDepth: this.queue.length,
       written: this.written,
       dropped: this.dropped,
+      streamPublished: this.streamPublished,
+      redisStreamsEnabled: Boolean(this.redis?.enabled),
     };
   }
 }
