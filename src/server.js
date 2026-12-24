@@ -9,7 +9,7 @@ import { SemanticCache } from './semantic-cache.js';
 import { AsyncTracePipeline } from './trace-pipeline.js';
 import { createGatewayHandler } from './gateway-handler.js';
 import { createControlPlaneRouter } from './control-plane.js';
-import { verifyAdminAuth } from './distributed-store.js';
+import { verifyAdminAuth, MinimalRedisClient } from './distributed-store.js';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -38,7 +38,8 @@ function readJsonBody(req) {
 
 export function createApp({ dbPath } = {}) {
   const db = getDb(dbPath);
-  const rateLimiter = new SlidingWindowRateLimiter(60_000);
+  const redisClient = process.env.REDIS_URL ? new MinimalRedisClient(process.env.REDIS_URL) : null;
+  const rateLimiter = new SlidingWindowRateLimiter(60_000, redisClient);
   const circuitBreaker = new CircuitBreakerRegistry({
     failureThreshold: config.cbFailureThreshold,
     cooldownMs: config.cbCooldownMs,

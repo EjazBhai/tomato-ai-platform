@@ -4,9 +4,28 @@
  */
 
 export class SlidingWindowRateLimiter {
-  constructor(windowMs = 60_000) {
+  constructor(windowMs = 60_000, redisClient = null) {
     this.windowMs = windowMs;
+    this.redis = redisClient;
     this.buckets = new Map(); // keyHash -> number[] timestamps
+  }
+
+  async checkAsync(keyHash, rpmLimit) {
+    const limit = Number(rpmLimit || 120);
+    if (this.redis?.enabled) {
+      try {
+        const winSec = Math.max(1, Math.round(this.windowMs / 1000));
+        const bucket = Math.floor(Date.now() / this.windowMs);
+        const count = await this.redis.incrWithWindow(`tomato:rl:${keyHash}:${bucket}`, winSec);
+        if (count > limit) {
+          return { allowed: false, remaining: 0, limit, retryAfterSec: winSec };
+        }
+        return { allowed: true, remaining: Math.max(0, limit - count), limit, retryAfterSec: 0 };
+      } catch {
+        // Safe fallback to local sliding window if Redis is transiently unreachable
+      }
+    }
+    return this.check(keyHash, rpmLimit);
   }
 
   check(keyHash, rpmLimit) {

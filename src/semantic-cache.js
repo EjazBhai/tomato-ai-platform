@@ -98,6 +98,29 @@ export function computeEmbedding(text) {
   return Array.from(vec);
 }
 
+/**
+ * Optional real embedding hook (set EMBEDDING_PROVIDER=openai and OPENAI_API_KEY).
+ * Falls back to fast deterministic local embedding when unconfigured.
+ */
+export async function computeEmbeddingAsync(text, { apiKey = process.env.OPENAI_API_KEY || '' } = {}) {
+  if ((process.env.EMBEDDING_PROVIDER || '').toLowerCase() === 'openai' && /^sk-[A-Za-z0-9]/.test(apiKey)) {
+    try {
+      const res = await fetch('https://api.openai.com/v1/embeddings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: 'text-embedding-3-small', input: String(text || '').slice(0, 4000) }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.data?.[0]?.embedding)) return data.data[0].embedding;
+      }
+    } catch {
+      // Fallback to local embedding on network/API failure
+    }
+  }
+  return computeEmbedding(text);
+}
+
 export function cosineSimilarity(a, b) {
   if (!a || !b || a.length !== b.length) return 0;
   let dot = 0;

@@ -169,9 +169,9 @@ export function createGatewayHandler({ db, rateLimiter, circuitBreaker, semantic
       promptKey = `${promoted.name}:v${promoted.version}`;
     }
 
-    // 2. Per-key RPM Rate Limiting
+    // 2. Per-key RPM Rate Limiting (Redis-backed when REDIS_URL is set, safe local fallback)
     const rpmLimit = rpmOverride ?? team.rpm;
-    const rl = rateLimiter.check(keyHash, rpmLimit);
+    const rl = await rateLimiter.checkAsync(keyHash, rpmLimit);
     if (!rl.allowed) {
       tracePipeline.enqueue({
         request_id: requestId, team_id: team.id, team_name: team.name,

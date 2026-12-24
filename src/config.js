@@ -71,7 +71,8 @@ export const config = {
 export const PROVIDER_CATALOG = [
   {
     name: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    upstreamModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     displayName: 'Gemini 2.5 Flash',
     costInPer1kInr: 0.025,
     costOutPer1kInr: 0.075,
@@ -83,7 +84,8 @@ export const PROVIDER_CATALOG = [
   },
   {
     name: 'openai',
-    model: 'gpt-4o-mini',
+    model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    upstreamModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
     displayName: 'GPT-4o Mini',
     costInPer1kInr: 0.013,
     costOutPer1kInr: 0.052,
@@ -95,7 +97,8 @@ export const PROVIDER_CATALOG = [
   },
   {
     name: 'anthropic',
-    model: 'claude-3-5-sonnet',
+    model: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet',
+    upstreamModel: process.env.ANTHROPIC_UPSTREAM_MODEL || 'claude-3-5-sonnet-20241022',
     displayName: 'Claude 3.5 Sonnet',
     costInPer1kInr: 0.25,
     costOutPer1kInr: 1.25,
@@ -108,6 +111,7 @@ export const PROVIDER_CATALOG = [
   {
     name: 'groq',
     model: 'llama-3.3-70b',
+    upstreamModel: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
     displayName: 'Llama 3.3 70B (Groq)',
     costInPer1kInr: 0.049,
     costOutPer1kInr: 0.066,

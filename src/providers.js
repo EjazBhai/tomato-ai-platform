@@ -279,7 +279,7 @@ async function callRealOpenAICompat({ providerSpec, body, signal }) {
     },
     body: JSON.stringify({
       ...cleanBody,
-      model: providerSpec.model,
+      model: providerSpec.upstreamModel || providerSpec.model,
       stream: false,
     }),
     signal,
@@ -331,7 +331,7 @@ async function callRealProviderStream({ providerSpec, body, signal, onChunk }) {
       },
       body: JSON.stringify({
         ...cleanBody,
-        model: providerSpec.model,
+        model: providerSpec.upstreamModel || providerSpec.model,
         stream: true,
         stream_options: { include_usage: true },
       }),
