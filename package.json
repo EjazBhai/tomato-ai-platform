@@ -15,6 +15,7 @@
     "demo:agent": "node services/refund-agent/index.js",
     "eval:run": "node services/eval-runner/index.js",
     "loadtest": "node scripts/loadtest.js",
+    "backup": "node scripts/backup.js",
     "test": "node --test tests/*.test.js"
   },
   "keywords": [

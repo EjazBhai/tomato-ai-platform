@@ -1,0 +1,28 @@
+# Render Blueprint (Infrastructure-as-Code) for Tomato AI Platform
+services:
+  - type: web
+    name: tomato-ai-platform
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health/ready
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: ALLOW_SIMULATED_PROVIDERS
+        value: "false"
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
