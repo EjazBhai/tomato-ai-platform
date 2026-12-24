@@ -812,8 +812,13 @@
     }
 
     function refreshAll() {
-      loadOverview();
       loadDeepHealth();
+      if (!getAdminKey()) {
+        const b = document.getElementById('alerts-body');
+        if (b) b.innerHTML = '<div style="color:#67e8f9;font-size:12.5px;">🔒 Enter your <strong>ADMIN_API_KEY</strong> in the top bar and click <strong>Unlock</strong> to load live metrics, teams, prompts &amp; traces.</div>';
+        return;
+      }
+      loadOverview();
       loadTeams();
       loadPrompts();
       loadTraces();

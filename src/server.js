@@ -113,7 +113,6 @@ export function createApp({ dbPath } = {}) {
         if (!verifyAdminAuth(req)) {
           res.writeHead(401, {
             'content-type': 'application/json',
-            'www-authenticate': 'Basic realm="Tomato AI Admin"',
           });
           return res.end(
             JSON.stringify({
