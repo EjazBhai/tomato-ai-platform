@@ -170,6 +170,10 @@ Covers: OpenAI compat, SSE streaming & cancellation, chaos failover, circuit bre
 *Built with Node.js 24, SQLite WAL, Docker, Nginx, Postgres/pgvector schema, Redis RESP2 adapter, and GitHub Actions CI/CD. Research grounding: RouteLLM (LMSYS/Berkeley 2024), FrugalGPT (Stanford 2023), GPTCache (2023), MeanCache (2024).*
 
 ## 📚 Documentation Index
+- [docs/GALLERY.md](./docs/GALLERY.md) — **5 Visual Architecture, Guardrails, Cache & Benchmark Diagrams**
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Research-grounded ADR & 10× scaling analysis
 - [EVALS_AND_SAFETY.md](./EVALS_AND_SAFETY.md) — AI/ML routing, semantic cache safety, eval scoring & EN/Hindi guardrails
 - [OPERATIONS.md](./OPERATIONS.md) — Production runbook, health/metrics endpoints, backups & CI/CD
+- [LICENSE](./LICENSE) — MIT License (Copyright © 2026 EjazBhai)
+
+![Tomato AI Platform Architecture](./docs/images/01-architecture.jpg)
